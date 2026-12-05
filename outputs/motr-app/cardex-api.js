@@ -66,7 +66,7 @@ module.exports=async(req,res,pathname)=>{
     }
     if(pathname==='/api/cardex/friends'&&req.method==='GET'){json(res,200,{friends:Array.isArray(owner.friends)?owner.friends:[]});return true;}
     if(pathname==='/api/cardex/friends'){
-      const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil ami requis.'});return true;}const friends=Array.isArray(owner.friends)?owner.friends:[];if(!friends.some(friend=>friend.name===name)){friends.push({id:crypto.randomUUID(),name,createdAt:new Date().toISOString()});owner.friends=friends;save(latest);}json(res,201,{friends});return true;
+      const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil ami requis.'});return true;}const target=latest.users.find(candidate=>candidate.name?.toLocaleLowerCase()===name.toLocaleLowerCase());if(target&&target.id===owner.id){json(res,400,{error:'Tu ne peux pas t’ajouter toi-même en ami.'});return true;}const friends=Array.isArray(owner.friends)?owner.friends:[];if(!friends.some(friend=>friend.name===name)){friends.push({id:crypto.randomUUID(),name,createdAt:new Date().toISOString()});owner.friends=friends;save(latest);}json(res,201,{friends});return true;
     }
     if(pathname==='/api/cardex/friends/remove'){
       const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil ami requis.'});return true;}const friends=Array.isArray(owner.friends)?owner.friends:[];owner.friends=friends.filter(friend=>friend.name!==name);save(latest);json(res,200,{friends:owner.friends});return true;
