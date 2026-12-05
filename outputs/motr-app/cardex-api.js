@@ -1,0 +1,97 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const {promisify}=require('node:util');
+const scrypt=promisify(crypto.scrypt);
+const dataRoot=process.env.MOTR_DATA_DIR||path.join(__dirname,'data');
+const file=path.join(dataRoot,'cardex-users.json'),sessionFile=path.join(dataRoot,'cardex-sessions.json');
+function readSessions(){try{const raw=JSON.parse(fs.readFileSync(sessionFile,'utf8'));return new Map(Object.entries(raw).filter(([,value])=>value&&value.expiry>Date.now()));}catch(_){return new Map();}}
+function saveSessions(){const raw=Object.fromEntries([...sessions].filter(([,value])=>value&&value.expiry>Date.now()));fs.mkdirSync(path.dirname(sessionFile),{recursive:true});fs.writeFileSync(sessionFile+'.tmp',JSON.stringify(raw));fs.renameSync(sessionFile+'.tmp',sessionFile);}
+const sessions=readSessions(), attempts=new Map();
+function read(){if(!fs.existsSync(file))return {users:[]};return JSON.parse(fs.readFileSync(file,'utf8'));}
+function save(db){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(db));fs.renameSync(file+'.tmp',file);}
+function json(res,status,data,cookie){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(cookie?{'Set-Cookie':cookie}:{})});res.end(JSON.stringify(data));}
+async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>9000000)throw Error('Données trop volumineuses.');}return JSON.parse(raw||'{}');}
+function clean(v,max=90){return typeof v==='string'?v.trim().slice(0,max):'';}
+function publicUser(u){return {id:u.id,name:u.name,models:u.models,captures:u.captures};}
+function accountUser(u){return {...publicUser(u),email:u.email,firstName:u.firstName,lastName:u.lastName,birthDate:u.birthDate,garage:Array.isArray(u.garage)?u.garage:[],friends:Array.isArray(u.friends)?u.friends:[],rideInvitations:Array.isArray(u.rideInvitations)?u.rideInvitations:[]};}
+function validBirthDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const date=new Date(`${value}T00:00:00Z`);if(Number.isNaN(date.getTime())||date.toISOString().slice(0,10)!==value)return false;const today=new Date();let age=today.getUTCFullYear()-date.getUTCFullYear();const beforeBirthday=today.getUTCMonth()<date.getUTCMonth()||(today.getUTCMonth()===date.getUTCMonth()&&today.getUTCDate()<date.getUTCDate());if(beforeBirthday)age--;return age>=13&&age<=100;}
+module.exports=async(req,res,pathname)=>{
+  if(!pathname.startsWith('/api/cardex/'))return false;
+  try{
+    if(req.method!=='GET' && req.headers.origin && req.headers.origin!==`http://${req.headers.host}` && req.headers.origin!==`https://${req.headers.host}`){json(res,403,{error:'Origine non autorisée.'});return true;}
+    const token=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('motr_session='))?.slice(13);
+    const session=sessions.get(token);const db=read();const user=session&&session.expiry>Date.now()?db.users.find(u=>u.id===session.id):null;
+    if(pathname==='/api/cardex/me'&&req.method==='GET'){json(res,200,{user:user?accountUser(user):null});return true;}
+    if(pathname==='/api/cardex/presence/public'&&req.method==='GET'){const users=db.users.filter(account=>account.presence?.online&&Date.parse(account.presence.updatedAt)>Date.now()-15*60*1000).map(account=>({id:account.id,name:account.name,lat:account.presence.lat,lng:account.presence.lng,vehicle:account.garage?.[0]?.brand&&account.garage?.[0]?.model?`${account.garage[0].brand} ${account.garage[0].model}`:'Passionné MOTR',photo:account.garage?.[0]?.images?.[0]||account.garage?.[0]?.image||''}));json(res,200,{users});return true;}
+    if(pathname==='/api/cardex/logout'&&req.method==='POST'){sessions.delete(token);saveSessions();json(res,200,{ok:true},'motr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return true;}
+    if(req.method!=='POST'&&!(req.method==='GET'&&(pathname==='/api/cardex/garage'||pathname==='/api/cardex/friends'||pathname==='/api/cardex/presence/public'))){json(res,405,{error:'Méthode non autorisée.'});return true;}
+    if(pathname==='/api/cardex/register'||pathname==='/api/cardex/login'){
+      const key=req.socket.remoteAddress, now=Date.now();const previous=(attempts.get(key)||[]).filter(t=>t>now-60000);
+      if(previous.length>=12){json(res,429,{error:'Trop de tentatives. Réessaie dans une minute.'});return true;}attempts.set(key,[...previous,now]);
+      const input=await body(req), isRegister=pathname.endsWith('/register'), name=clean(input.name,32), email=clean(input.email,254).toLocaleLowerCase(), firstName=clean(input.firstName,60), lastName=clean(input.lastName,60), birthDate=clean(input.birthDate,10), password=input.password;
+      if(typeof password!=='string'||password.length<10||password.length>128){json(res,400,{error:'Mot de passe : 10 à 128 caractères.'});return true;}
+      if(isRegister&&!/^[\p{L}\p{N}_ -]{3,32}$/u.test(name)){json(res,400,{error:'Pseudo : 3 à 32 caractères.'});return true;}
+      if(!isRegister&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){json(res,400,{error:'Email et mot de passe requis pour se connecter.'});return true;}
+      let account=read().users.find(u=>isRegister?(u.name.toLocaleLowerCase()===name.toLocaleLowerCase()||u.email?.toLocaleLowerCase()===email):u.email?.toLocaleLowerCase()===email);
+      if(isRegister){
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!firstName||!lastName||!validBirthDate(birthDate)){json(res,400,{error:'Renseigne un email valide, tes prénom et nom, et une date de naissance valide (13 ans minimum).'});return true;}
+        if(account){json(res,409,{error:'Ce pseudo est déjà utilisé.'});return true;}
+        const salt=crypto.randomBytes(16).toString('hex'),hash=(await scrypt(password,salt,64)).toString('hex');
+        const latest=read();if(latest.users.some(u=>u.name.toLocaleLowerCase()===name.toLocaleLowerCase()||u.email?.toLocaleLowerCase()===email)){json(res,409,{error:'Ce pseudo ou cet email est déjà utilisé.'});return true;}
+        account={id:crypto.randomUUID(),name,email,firstName,lastName,birthDate,salt,hash,models:[],captures:{},garage:[],friends:[],rideInvitations:[]};latest.users.push(account);save(latest);
+      }else{
+        if(!account){json(res,401,{error:'Pseudo ou mot de passe incorrect.'});return true;}
+        const hash=await scrypt(password,account.salt,64);
+        if(!crypto.timingSafeEqual(Buffer.from(account.hash,'hex'),hash)){json(res,401,{error:'Pseudo ou mot de passe incorrect.'});return true;}
+      }
+      const keyToken=crypto.randomBytes(32).toString('hex');sessions.set(keyToken,{id:account.id,expiry:Date.now()+2592000000});saveSessions();json(res,200,{user:accountUser(account)},`motr_session=${keyToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`);return true;
+    }
+    if(!user){json(res,401,{error:'Connecte-toi pour enregistrer ton CarDex.'});return true;}
+    const input=await body(req);
+    // Reload after awaiting the request body so concurrent users cannot overwrite each other.
+    const latest=read(), owner=latest.users.find(u=>u.id===user.id);
+    if(pathname==='/api/cardex/garage'&&req.method==='GET'){json(res,200,{garage:Array.isArray(owner.garage)?owner.garage:[]});return true;}
+    if(pathname==='/api/cardex/presence'){
+      const online=input.online===true,lat=Number(input.lat),lng=Number(input.lng);if(online&&(!Number.isFinite(lat)||!Number.isFinite(lng)||lat<-90||lat>90||lng<-180||lng>180)){json(res,400,{error:'Position invalide.'});return true;}owner.presence=online?{online:true,lat,lng,updatedAt:new Date().toISOString()}:{online:false,updatedAt:new Date().toISOString()};save(latest);json(res,200,{online:owner.presence.online});return true;
+    }
+    if(pathname==='/api/cardex/garage'){
+      const brand=clean(input.brand,50), model=clean(input.model,70), images=Array.isArray(input.images)?input.images.filter(image=>typeof image==='string'&&/^data:image\/jpeg;base64,/.test(image)&&image.length<1800000).slice(0,5):(typeof input.image==='string'?[input.image] : []);
+      if(!brand||!model){json(res,400,{error:'Marque et modèle requis.'});return true;}
+      const garage=Array.isArray(owner.garage)?owner.garage:[];const item={id:crypto.randomUUID(),brand,model,power:clean(input.power,20),year:clean(input.year,10),fuel:clean(input.fuel,25),images,createdAt:new Date().toISOString()};garage.unshift(item);owner.garage=garage;save(latest);json(res,201,{item,garage});return true;
+    }
+    if(pathname==='/api/cardex/garage/update'){
+      const id=clean(input.id,80),garage=Array.isArray(owner.garage)?owner.garage:[],item=garage.find(vehicle=>vehicle.id===id);if(!item)return json(res,404,{error:'Véhicule introuvable.'});const brand=clean(input.brand,50),model=clean(input.model,70);if(!brand||!model)return json(res,400,{error:'Marque et modèle requis.'});const images=Array.isArray(input.images)?input.images.filter(image=>typeof image==='string'&&/^data:image\/jpeg;base64,/.test(image)&&image.length<1800000).slice(0,5):(Array.isArray(item.images)?item.images:(item.image?[item.image]:[]));Object.assign(item,{brand,model,power:clean(input.power,20),year:clean(input.year,10),fuel:clean(input.fuel,25),images});owner.garage=garage;save(latest);json(res,200,{item,garage});return true;
+    }
+    if(pathname==='/api/cardex/friends'&&req.method==='GET'){json(res,200,{friends:Array.isArray(owner.friends)?owner.friends:[]});return true;}
+    if(pathname==='/api/cardex/friends'){
+      const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil ami requis.'});return true;}const friends=Array.isArray(owner.friends)?owner.friends:[];if(!friends.some(friend=>friend.name===name)){friends.push({id:crypto.randomUUID(),name,createdAt:new Date().toISOString()});owner.friends=friends;save(latest);}json(res,201,{friends});return true;
+    }
+    if(pathname==='/api/cardex/friends/remove'){
+      const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil ami requis.'});return true;}const friends=Array.isArray(owner.friends)?owner.friends:[];owner.friends=friends.filter(friend=>friend.name!==name);save(latest);json(res,200,{friends:owner.friends});return true;
+    }
+    if(pathname==='/api/cardex/rides'){
+      const targetName=clean(input.targetName,60), eventId=clean(input.eventId,80), eventTitle=clean(input.eventTitle,80), date=clean(input.date,30), message=clean(input.message,280);if(!targetName||!eventId||!eventTitle){json(res,400,{error:'Profil et évènement de balade requis.'});return true;}const rides=Array.isArray(owner.rideInvitations)?owner.rideInvitations:[];const invitation={id:crypto.randomUUID(),targetName,eventId,eventTitle,date,message,createdAt:new Date().toISOString(),status:'envoyée'};rides.unshift(invitation);owner.rideInvitations=rides;save(latest);json(res,201,{invitation,rideInvitations:rides});return true;
+    }
+    if(pathname==='/api/cardex/account'){
+      const email=clean(input.email,254).toLocaleLowerCase(), firstName=clean(input.firstName,60), lastName=clean(input.lastName,60), birthDate=clean(input.birthDate,10);
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!firstName||!lastName||!validBirthDate(birthDate)){json(res,400,{error:'Informations de compte invalides.'});return true;}
+      if(latest.users.some(u=>u.id!==owner.id&&u.email?.toLocaleLowerCase()===email)){json(res,409,{error:'Cet email est déjà utilisé.'});return true;}
+      if(input.newPassword!==undefined){if(typeof input.currentPassword!=='string'||input.currentPassword.length<10||typeof input.newPassword!=='string'||input.newPassword.length<10||input.newPassword.length>128){json(res,400,{error:'Pour changer ton mot de passe, indique les deux mots de passe (10 caractères minimum).'});return true;}const currentHash=await scrypt(input.currentPassword,owner.salt,64);if(!crypto.timingSafeEqual(Buffer.from(owner.hash,'hex'),currentHash)){json(res,401,{error:'Mot de passe actuel incorrect.'});return true;}owner.salt=crypto.randomBytes(16).toString('hex');owner.hash=(await scrypt(input.newPassword,owner.salt,64)).toString('hex');}
+      owner.email=email;owner.firstName=firstName;owner.lastName=lastName;owner.birthDate=birthDate;save(latest);json(res,200,{user:accountUser(owner)});return true;
+    }
+    if(pathname==='/api/cardex/models'){
+      const brand=clean(input.brand,50), model=clean(input.model,70);if(!brand||!model){json(res,400,{error:'Marque et modèle requis.'});return true;}
+      const id='custom-'+crypto.createHash('sha256').update((brand+'|'+model).toLowerCase()).digest('hex').slice(0,20);
+      if(!owner.models.some(m=>m.id===id))owner.models.push({id,brand,model});save(latest);json(res,200,{user:accountUser(owner)});return true;
+    }
+    if(pathname==='/api/cardex/captures'){
+      const id=clean(input.id,100), brand=clean(input.brand,50), model=clean(input.model,70),photo=input.photo;
+      if(!/^[a-z0-9-]+$/.test(id)||!brand||!model||typeof photo!=='string'||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)||photo.length>2000000){json(res,400,{error:'Photo JPEG et modèle valides requis.'});return true;}
+      if(owner.captures[id]){json(res,409,{error:'Ce modèle est déjà dans ton CarDex.'});return true;}
+      owner.captures[id]={id,brand,model,photo,createdAt:new Date().toISOString(),verified:false};save(latest);json(res,201,{user:accountUser(owner)});return true;
+    }
+    json(res,404,{error:'Action inconnue.'});return true;
+  }catch(error){json(res,400,{error:error.message||'Enregistrement impossible.'});return true;}
+};
+module.exports.getAuthenticatedAccount=req=>{const token=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('motr_session='))?.slice(13);const session=sessions.get(token);if(!session||session.expiry<=Date.now())return null;return read().users.find(u=>u.id===session.id)||null;};

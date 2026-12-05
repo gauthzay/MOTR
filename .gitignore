@@ -1,0 +1,7 @@
+outputs/motr-app/data/*.json
+outputs/motr-app/data/tiles/
+node_modules/
+.env
+.env.*
+!.env.example
+work/cardex-test-*/

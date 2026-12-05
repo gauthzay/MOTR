@@ -1,0 +1,110 @@
+const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const cardexApi = require('./cardex-api');
+
+const root = __dirname;
+const dataFolder = process.env.MOTR_DATA_DIR || path.join(root, 'data');
+const dataFile = path.join(dataFolder, 'motr-community.json');
+const port = Number(process.env.PORT || 4173);
+const tileCacheFolder = path.join(dataFolder, 'tiles');
+const tileCacheMaxAge = 7 * 24 * 60 * 60 * 1000;
+const contentTypes = { '.css':'text/css; charset=utf-8', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon' };
+
+function blankState() { return { posts: [], groups: [], vehicles: [], events: [] }; }
+function readState() { try { return { ...blankState(), ...JSON.parse(fs.readFileSync(dataFile, 'utf8')) }; } catch (_) { return blankState(); } }
+function writeState(state) { fs.mkdirSync(dataFolder, { recursive:true }); fs.writeFileSync(dataFile, JSON.stringify(state, null, 2)); }
+function json(res, status, value) { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' }); res.end(JSON.stringify(value)); }
+function readJson(req) { return new Promise((resolve, reject) => { let raw=''; req.on('data', chunk => { raw += chunk; if (raw.length > 3_000_000) { reject(new Error('Payload trop volumineux')); req.destroy(); } }); req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch (_) { reject(new Error('JSON invalide')); } }); req.on('error', reject); }); }
+function text(value, limit=180) { return typeof value === 'string' ? value.trim().slice(0, limit) : ''; }
+
+function tileResponse(req, res, pathname) {
+  const match = pathname.match(/^\/tiles\/(\d{1,2})\/(\d+)\/(\d+)\.png$/);
+  if (!match) return false;
+  const [, z, x, y] = match.map(Number);
+  const max = 2 ** z;
+  if (z > 19 || x >= max || y >= max) { res.writeHead(400); res.end('Tuile invalide'); return true; }
+  const cacheFile = path.join(tileCacheFolder, `${z}-${x}-${y}.png`);
+  const serve = (body) => { res.writeHead(200, { 'Content-Type':'image/png', 'Cache-Control':'public, max-age=604800' }); res.end(body); };
+  fs.stat(cacheFile, (statError, stats) => {
+    if (!statError && Date.now() - stats.mtimeMs < tileCacheMaxAge) return fs.readFile(cacheFile, (error, body) => error ? fetchTile() : serve(body));
+    fetchTile();
+  });
+  function fetchTile() {
+    const request = https.get(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`, {
+      headers: {
+        'User-Agent': 'MOTR/1.0 (local community map)',
+        ...(req.headers.referer ? { Referer: req.headers.referer } : {})
+      }
+    }, upstream => {
+      if (upstream.statusCode !== 200) { res.writeHead(upstream.statusCode || 502); upstream.resume(); res.end('Tuile indisponible'); return; }
+      const chunks = []; upstream.on('data', chunk => chunks.push(chunk)); upstream.on('end', () => {
+        const body = Buffer.concat(chunks);
+        fs.mkdir(tileCacheFolder, { recursive:true }, () => fs.writeFile(cacheFile, body, () => {}));
+        serve(body);
+      });
+    });
+    request.setTimeout(10000, () => request.destroy(new Error('Délai dépassé')));
+    request.on('error', () => { if (!res.headersSent) { res.writeHead(502); res.end('Service cartographique indisponible'); } });
+  }
+  return true;
+}
+
+const api = async (req, res, pathname) => {
+  if (req.method === 'GET' && pathname === '/api/state') return json(res, 200, readState());
+  if (req.method === 'GET' && pathname === '/api/events') return json(res, 200, { events: readState().events || [] });
+  if (req.method !== 'POST') return json(res, 405, { error:'Méthode non autorisée' });
+  try {
+    const body = await readJson(req); const state = readState(); let item; const account = cardexApi.getAuthenticatedAccount(req);
+    if (pathname === '/api/events') {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour créer une balade.' });
+      const title=text(body.title,80), date=text(body.date,30), place=text(body.place,120), description=text(body.description,500), maxParticipants=Math.max(2,Math.min(200,Number(body.maxParticipants)||20));
+      if (!title || !date || !place) return json(res,400,{error:'Titre, date et lieu sont requis.'});
+      item={id:randomUUID(),ownerId:account.id,ownerName:account.name,title,date,place,description,maxParticipants,participants:[account.name],createdAt:new Date().toISOString()};state.events.unshift(item);writeState(state);return json(res,201,item);
+    }
+    if (pathname === '/api/events/join') {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour participer à une balade.' });
+      const eventId=text(body.eventId,80), event=state.events.find(candidate=>candidate.id===eventId);if(!event)return json(res,404,{error:'Évènement introuvable.'});event.participants=Array.isArray(event.participants)?event.participants:[];if(event.participants.includes(account.name))return json(res,200,event);if(event.participants.length>=event.maxParticipants)return json(res,409,{error:'Cet évènement est complet.'});event.participants.push(account.name);writeState(state);return json(res,200,event);
+    }
+    const reaction = pathname.match(/^\/api\/posts\/([^/]+)\/(like|share|comments)$/);
+    if (reaction) {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour interagir avec la communauté.' });
+      item = state.posts.find(post => post.id === reaction[1]); if (!item) return json(res, 404, { error:'Publication introuvable' });
+      item.likes = Number(item.likes || 0); item.shares = Number(item.shares || 0); item.comments = Array.isArray(item.comments) ? item.comments : [];
+      if (reaction[2] === 'like') item.likes += 1;
+      if (reaction[2] === 'share') item.shares += 1;
+      if (reaction[2] === 'comments') { const comment = text(body.text, 280); if (!comment) return json(res, 400, { error:'Commentaire vide' }); item.comments.push({ id:randomUUID(), author:account.name, text:comment, createdAt:new Date().toISOString() }); }
+      writeState(state); return json(res, 200, item);
+    }
+    if (pathname === '/api/posts') {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour publier.' });
+      const bodyText = text(body.text, 700); if (!bodyText) return json(res, 400, { error:'Publication vide' });
+      item = { id:randomUUID(), ownerId:account.id, text:bodyText, author:account.name, city:'Hasnon', likes:0, shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
+    } else if (pathname === '/api/groups') {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour créer un groupe.' });
+      const name = text(body.name, 70), topic = text(body.topic, 40); if (!name) return json(res, 400, { error:'Nom du groupe requis' });
+      item = { id:randomUUID(), ownerId:account.id, ownerName:account.name, name, topic:topic || 'Communauté', createdAt:new Date().toISOString() }; state.groups.unshift(item);
+    } else if (pathname === '/api/vehicles') {
+      const brand=text(body.brand,50), model=text(body.model,70); if (!brand || !model) return json(res,400,{error:'Marque et modèle requis'});
+      const image = typeof body.image === 'string' && body.image.length < 2_500_000 ? body.image : '';
+      item = { id:randomUUID(), brand, model, power:text(body.power,20), year:text(body.year,10), fuel:text(body.fuel,25), image, createdAt:new Date().toISOString() }; state.vehicles.unshift(item);
+    } else return json(res, 404, { error:'Route inconnue' });
+    writeState(state); return json(res, 201, item);
+  } catch (error) { return json(res, 400, { error:error.message || 'Requête invalide' }); }
+};
+
+const host = process.env.HOST || '0.0.0.0';
+http.createServer(async (req,res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); const pathname = decodeURIComponent(url.pathname);
+  if (req.method === 'GET' && tileResponse(req, res, pathname)) return;
+  if (await cardexApi(req,res,pathname)) return;
+  if (pathname.startsWith('/api/')) return api(req,res,pathname);
+  const clean = pathname === '/' ? '/index.html' : pathname;
+  const allowed = new Set(['/index.html','/sync.js','/v0.js','/map.js','/profile-links.js','/radius.js','/cardex.js','/cardex-catalog.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
+  if (!allowed.has(clean) && !/^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(clean)) return json(res,404,{error:'Page introuvable'});
+  const file = path.resolve(root, '.' + clean);
+  if (!file.startsWith(root)) return json(res,403,{error:'Accès refusé'});
+  fs.readFile(file, (error, data) => { if (error) return res.end(error.code === 'ENOENT' ? 'Page introuvable' : 'Erreur serveur'); res.writeHead(200, {'Content-Type':contentTypes[path.extname(file)] || 'application/octet-stream','Cache-Control':'no-store'}); res.end(data); });
+}).listen(port,host, () => console.log(`MOTR. est prêt sur http://${host}:${port}`));
