@@ -2,7 +2,12 @@
   const status = document.getElementById('map-status');
   const centerButton = document.getElementById('locate');
   const onlineButton = document.getElementById('online');
-  const durationSelect = document.getElementById('presence-duration');
+  const presenceDialog = document.getElementById('presence-dialog');
+  const durationSelect = document.createElement('select');
+  durationSelect.id = 'presence-duration';
+  durationSelect.hidden = true;
+  durationSelect.innerHTML = '<option value="1800">30 min</option><option value="3600">1 h</option><option value="7200">2 h</option><option value="0">Jusqu’à désactivation</option>';
+  document.body.append(durationSelect);
   if (!window.L) {
     status.textContent = 'La carte ne peut pas se charger. Vérifie ta connexion Internet.';
     centerButton.disabled = true;
@@ -42,7 +47,7 @@
   let userMarker = null, userPoint = null, online = false, locating = false, pendingOnline = false, onlineUntil = 0;
   const markers = new Map(), liveMarkers = new Map();
   const durationLabel=seconds=>seconds===0?'jusqu’à désactivation':seconds===1800?'30 min':seconds===3600?'1 h':'2 h';
-  async function publishPresence(){try{await fetch('/api/cardex/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({online,lat:userPoint?.[0],lng:userPoint?.[1],duration:Number(durationSelect?.value||1800)})});}catch(_){} }
+  async function publishPresence(){const response=await fetch('/api/cardex/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({online,lat:userPoint?.[0],lng:userPoint?.[1],duration:Number(durationSelect?.value||1800)})});let result={};try{result=await response.json();}catch(_){}if(!response.ok)throw Error(result.error||'Le partage de position est indisponible.');return result;}
   async function refreshPresence(){try{const response=await fetch('/api/cardex/presence/public');if(!response.ok)return;const data=await response.json(),seen=new Set();for(const person of data.users||[]){seen.add(person.id);let marker=liveMarkers.get(person.id);const photo=person.photo||'images/alpine-demo.png';const icon=L.divIcon({className:'motr-marker',iconSize:[52,52],iconAnchor:[26,52],html:`<button type="button" class="vehicle v4" aria-label="Sélectionner ${person.name}" data-person="${person.name}"><img src="${photo}" alt="" aria-hidden="true"></button>`});if(!marker){marker=L.marker([person.lat,person.lng],{icon,title:person.name}).addTo(map);marker.on('click',()=>{mapCard.hidden=false;document.getElementById('message').disabled=false;document.getElementById('map-name').textContent=person.name;document.getElementById('map-detail').textContent=`En ligne · ${person.vehicle} · ${distanceKm(person).toFixed(1).replace('.',',')} km de Hasnon`;document.getElementById('message').textContent='Voir le profil';window.motrSelectExternalPerson?.(person);});liveMarkers.set(person.id,marker);}marker.setLatLng([person.lat,person.lng]).setIcon(icon);}for(const [id,marker] of liveMarkers)if(!seen.has(id)){map.removeLayer(marker);liveMarkers.delete(id);}}catch(_){} }
   const clearSelection = () => {
     mapCard.hidden = true;
@@ -80,9 +85,9 @@
     document.getElementById('profile-visibility').textContent = online ? `En ligne · visible ${durationLabel(duration)}` : 'Statut hors ligne · position non partagée';
     userMarker?.getElement()?.querySelector('.my-position')?.classList.toggle('is-online', online);
     status.textContent = online ? 'Tu apparais en ligne · ta position est visible pour la communauté.' : 'Statut hors ligne · ta position n’est pas publiée.';
-    publishPresence();
+    publishPresence().catch(error=>{if(!online)return;online=false;onlineUntil=0;onlineButton.classList.remove('is-online');onlineButton.setAttribute('aria-pressed','false');onlineButton.textContent='● Apparaître en ligne';document.getElementById('profile-visibility').textContent='Statut hors ligne · position non partagée';userMarker?.getElement()?.querySelector('.my-position')?.classList.remove('is-online');status.textContent=error.message||'Impossible de partager ta position.';});
   }
-  durationSelect?.addEventListener('change',()=>{if(online){onlineUntil=Number(durationSelect.value)?Date.now()+Number(durationSelect.value)*1000:0;publishPresence();setOnline(true);}});
+  const beginPresence=duration=>{durationSelect.value=String(duration);if(userPoint)setOnline(true);else{pendingOnline=true;locate();}};
   setInterval(()=>{if(online&&onlineUntil&&Date.now()>=onlineUntil){online=false;onlineUntil=0;setOnline(false);status.textContent='Partage de position terminé · tu es hors ligne.';}},15000);
   window.addEventListener('motr-preference-online',event=>setOnline(Boolean(event.detail)));
   function locate() {
@@ -109,10 +114,11 @@
   centerButton.addEventListener('click', () => { if (userPoint) map.flyTo(userPoint,11,{duration:0.8}); else locate(); });
   onlineButton.addEventListener('click', () => {
     if (online) return setOnline(false);
-    if (userPoint) return setOnline(true);
-    pendingOnline = true;
-    locate();
+    if (presenceDialog) return presenceDialog.showModal();
+    beginPresence(1800);
   });
+  presenceDialog?.querySelector('form')?.addEventListener('submit',event=>{event.preventDefault();if(event.submitter?.value==='cancel'){presenceDialog.close();return;}const duration=presenceDialog.querySelector('input[name="presence-duration"]:checked')?.value||'1800';presenceDialog.close();beginPresence(Number(duration));});
+  presenceDialog?.querySelector('[value="cancel"]')?.addEventListener('click',()=>presenceDialog.close());
   document.querySelector('nav button[data-view="map"]').addEventListener('click',() => requestAnimationFrame(() => map.invalidateSize()));
   document.querySelectorAll('.nearby .person[data-person]').forEach(card => card.addEventListener('click',() => {
     const marker=markers.get(card.dataset.person);
