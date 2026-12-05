@@ -2,14 +2,15 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {promisify}=require('node:util');
+const cloudStore=require('./cloud-store');
 const scrypt=promisify(crypto.scrypt);
-const dataRoot=process.env.MOTR_DATA_DIR||path.join(__dirname,'data');
+const dataRoot=cloudStore.dataRoot;
 const file=path.join(dataRoot,'cardex-users.json'),sessionFile=path.join(dataRoot,'cardex-sessions.json');
 function readSessions(){try{const raw=JSON.parse(fs.readFileSync(sessionFile,'utf8'));return new Map(Object.entries(raw).filter(([,value])=>value&&value.expiry>Date.now()));}catch(_){return new Map();}}
 function saveSessions(){const raw=Object.fromEntries([...sessions].filter(([,value])=>value&&value.expiry>Date.now()));fs.mkdirSync(path.dirname(sessionFile),{recursive:true});fs.writeFileSync(sessionFile+'.tmp',JSON.stringify(raw));fs.renameSync(sessionFile+'.tmp',sessionFile);}
 const sessions=readSessions(), attempts=new Map();
-function read(){if(!fs.existsSync(file))return {users:[]};return JSON.parse(fs.readFileSync(file,'utf8'));}
-function save(db){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(db));fs.renameSync(file+'.tmp',file);}
+function read(){return cloudStore.read('cardex-users',file,()=>({users:[]}));}
+function save(db){cloudStore.save('cardex-users',file,db);}
 function json(res,status,data,cookie){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...(cookie?{'Set-Cookie':cookie}:{})});res.end(JSON.stringify(data));}
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>9000000)throw Error('Données trop volumineuses.');}return JSON.parse(raw||'{}');}
 function clean(v,max=90){return typeof v==='string'?v.trim().slice(0,max):'';}
@@ -95,3 +96,4 @@ module.exports=async(req,res,pathname)=>{
   }catch(error){json(res,400,{error:error.message||'Enregistrement impossible.'});return true;}
 };
 module.exports.getAuthenticatedAccount=req=>{const token=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('motr_session='))?.slice(13);const session=sessions.get(token);if(!session||session.expiry<=Date.now())return null;return read().users.find(u=>u.id===session.id)||null;};
+module.exports.ready=cloudStore.ready;

@@ -4,9 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const cardexApi = require('./cardex-api');
+const cloudStore = require('./cloud-store');
 
 const root = __dirname;
-const dataFolder = process.env.MOTR_DATA_DIR || path.join(root, 'data');
+const dataFolder = cloudStore.dataRoot;
 const dataFile = path.join(dataFolder, 'motr-community.json');
 const port = Number(process.env.PORT || 4173);
 const tileCacheFolder = path.join(dataFolder, 'tiles');
@@ -14,8 +15,8 @@ const tileCacheMaxAge = 7 * 24 * 60 * 60 * 1000;
 const contentTypes = { '.css':'text/css; charset=utf-8', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon' };
 
 function blankState() { return { posts: [], groups: [], vehicles: [], events: [] }; }
-function readState() { try { return { ...blankState(), ...JSON.parse(fs.readFileSync(dataFile, 'utf8')) }; } catch (_) { return blankState(); } }
-function writeState(state) { fs.mkdirSync(dataFolder, { recursive:true }); fs.writeFileSync(dataFile, JSON.stringify(state, null, 2)); }
+function readState() { return { ...blankState(), ...cloudStore.read('community',dataFile,blankState) }; }
+function writeState(state) { cloudStore.save('community',dataFile,state); }
 function json(res, status, value) { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' }); res.end(JSON.stringify(value)); }
 function readJson(req) { return new Promise((resolve, reject) => { let raw=''; req.on('data', chunk => { raw += chunk; if (raw.length > 3_000_000) { reject(new Error('Payload trop volumineux')); req.destroy(); } }); req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch (_) { reject(new Error('JSON invalide')); } }); req.on('error', reject); }); }
 function text(value, limit=180) { return typeof value === 'string' ? value.trim().slice(0, limit) : ''; }
@@ -96,7 +97,7 @@ const api = async (req, res, pathname) => {
 };
 
 const host = process.env.HOST || '0.0.0.0';
-http.createServer(async (req,res) => {
+const server=http.createServer(async (req,res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); const pathname = decodeURIComponent(url.pathname);
   if (req.method === 'GET' && tileResponse(req, res, pathname)) return;
   if (await cardexApi(req,res,pathname)) return;
@@ -107,4 +108,5 @@ http.createServer(async (req,res) => {
   const file = path.resolve(root, '.' + clean);
   if (!file.startsWith(root)) return json(res,403,{error:'Accès refusé'});
   fs.readFile(file, (error, data) => { if (error) return res.end(error.code === 'ENOENT' ? 'Page introuvable' : 'Erreur serveur'); res.writeHead(200, {'Content-Type':contentTypes[path.extname(file)] || 'application/octet-stream','Cache-Control':'no-store'}); res.end(data); });
-}).listen(port,host, () => console.log(`MOTR. est prêt sur http://${host}:${port}`));
+});
+Promise.all([cloudStore.ready(),cardexApi.ready()]).then(()=>server.listen(port,host, () => console.log(`MOTR. est prêt sur http://${host}:${port}`))).catch(error=>{console.error(error);process.exit(1);});
