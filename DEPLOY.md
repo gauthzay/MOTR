@@ -4,7 +4,7 @@ Le dossier déployable est `outputs/motr-app`.
 
 1. Publier ce dépôt sur GitHub.
 2. Dans Render, créer un **New Web Service** depuis ce dépôt.
-3. Render détectera `render.yaml` :
+3. Render utilisera `outputs/motr-app` comme dossier racine et détectera `render.yaml` :
    - Build command : `npm install`
    - Start command : `npm start`
    - Health check : `/`

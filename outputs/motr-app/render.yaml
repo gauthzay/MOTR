@@ -1,6 +1,7 @@
 services:
   - type: web
     name: motr-beta
+    rootDir: outputs/motr-app
     runtime: node
     plan: free
     buildCommand: npm install
