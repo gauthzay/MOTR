@@ -122,6 +122,10 @@
       dialog{width:100%;max-width:none;max-height:92dvh;margin:auto 0 0;border-radius:18px 18px 0 0}.dialog-wide{width:100%;max-width:none}.modal,.dialog-content{padding:20px 16px calc(20px + env(safe-area-inset-bottom))}.modal input,.modal select{min-height:45px}.modal footer{display:grid;grid-template-columns:1fr 1fr}.modal footer .button{min-height:45px}.comment-form{position:sticky;bottom:0;padding-top:10px;background:var(--surface)}
     }
   </style>
+  <style>
+    #map>.map-card.selected-profile{position:relative;width:100%;margin:18px 0 24px;left:auto;bottom:auto}
+    #map>.map-card.selected-profile[hidden]{display:none!important}
+  </style>
 </head>
 <body class="motr-locked">
   <div class="app">
@@ -135,7 +139,7 @@
     <main>
       <section class="view active" id="map">
         <header class="topbar"><div><h1>En route autour de toi</h1><p class="intro" id="map-status">Carte réelle · recherche de ta position…</p></div><div class="map-actions"><button class="button secondary" id="locate">⌖ Me recentrer</button><button class="button primary" id="online" aria-pressed="false">● Apparaître en ligne</button></div></header>
-        <div class="map" aria-label="Carte interactive des passionnés automobiles"><div id="real-map" class="real-map"></div></div><div class="map-card selected-profile"><div class="row"><b id="map-name">Nora · Alpine A110</b><span class="pill">Démo</span></div><small id="map-detail">Profil de démonstration · près de Hasnon</small><button class="button secondary" id="message">Voir le profil</button></div>
+        <div class="map" aria-label="Carte interactive des passionnés automobiles"><div id="real-map" class="real-map"></div></div><div class="map-card selected-profile" hidden><div class="row"><b id="map-name">Aucun utilisateur sélectionné</b><span class="pill">Démo</span></div><small id="map-detail">Clique sur un véhicule ou un profil pour afficher sa fiche.</small><button class="button secondary" id="message" disabled>Voir le profil</button></div>
         <p class="map-note">Les 4 profils ci-dessous sont des exemples. Quand tu actives « Apparaître en ligne », ta position est partagée pendant 15 minutes avec la communauté.</p>
         <div class="section-title"><h2>Profils de démonstration</h2><span class="count">4 profils · rayon de 20 km autour de Hasnon</span></div><div class="nearby"><article class="person" data-person="Nora · Alpine A110" role="button" tabindex="0" aria-label="Voir le profil de Nora et son Alpine A110"><span class="car-icon"><img src="images/alpine-demo.png" alt="Alpine A110 bleue"></span><div><b>Nora · Alpine A110</b><small>Alpine A110 · près de Hasnon</small></div></article><article class="person" data-person="Max · Golf GTI" role="button" tabindex="0" aria-label="Voir le profil de Max et sa Golf GTI"><span class="car-icon"><img src="images/golf-demo.png" alt="Golf GTI rouge"></span><div><b>Max · Golf GTI</b><small>Golf GTI · près de Hasnon</small></div></article><article class="person" data-person="Lina · Mazda MX-5" role="button" tabindex="0" aria-label="Voir le profil de Lina et sa Mazda MX-5"><span class="car-icon"><img src="images/mazda-demo.png" alt="Mazda MX-5 rouge"></span><div><b>Lina · Mazda MX-5</b><small>MX-5 · près de Hasnon</small></div></article><article class="person" data-person="Yanis · Porsche 718" role="button" tabindex="0" aria-label="Voir le profil de Yanis et sa Porsche 718"><span class="car-icon"><img src="images/porsche-demo.png" alt="Porsche 718 argentée"></span><div><b>Yanis · Porsche 718</b><small>Porsche 718 · près de Hasnon</small></div></article></div>
       </section>

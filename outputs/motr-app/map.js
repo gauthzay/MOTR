@@ -23,6 +23,7 @@
     return 6371 * 2 * Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
   };
   const map = L.map('real-map', { zoomControl:true, scrollWheelZoom:false }).setView(hasnon,11);
+  const mapCard = document.querySelector('.map-card.selected-profile');
   const colorPreference = window.matchMedia('(prefers-color-scheme: dark)');
   const updateMapTheme = () => {
     const hour = new Date().getHours();
@@ -40,8 +41,17 @@
   let userMarker = null, userPoint = null, online = false, locating = false, pendingOnline = false;
   const markers = new Map(), liveMarkers = new Map();
   async function publishPresence(){try{await fetch('/api/cardex/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({online,lat:userPoint?.[0],lng:userPoint?.[1]})});}catch(_){} }
-  async function refreshPresence(){try{const response=await fetch('/api/cardex/presence/public');if(!response.ok)return;const data=await response.json(),seen=new Set();for(const person of data.users||[]){seen.add(person.id);let marker=liveMarkers.get(person.id);const photo=person.photo||'images/alpine-demo.png';const icon=L.divIcon({className:'motr-marker',iconSize:[52,52],iconAnchor:[26,52],html:`<button type="button" class="vehicle v4" aria-label="Sélectionner ${person.name}" data-person="${person.name}"><img src="${photo}" alt="" aria-hidden="true"></button>`});if(!marker){marker=L.marker([person.lat,person.lng],{icon,title:person.name}).addTo(map);marker.on('click',()=>{document.getElementById('map-name').textContent=person.name;document.getElementById('map-detail').textContent=`En ligne · ${person.vehicle} · ${distanceKm(person).toFixed(1).replace('.',',')} km de Hasnon`;document.getElementById('message').textContent='Voir le profil';window.motrSelectExternalPerson?.(person);});liveMarkers.set(person.id,marker);}marker.setLatLng([person.lat,person.lng]).setIcon(icon);}for(const [id,marker] of liveMarkers)if(!seen.has(id)){map.removeLayer(marker);liveMarkers.delete(id);}}catch(_){} }
+  async function refreshPresence(){try{const response=await fetch('/api/cardex/presence/public');if(!response.ok)return;const data=await response.json(),seen=new Set();for(const person of data.users||[]){seen.add(person.id);let marker=liveMarkers.get(person.id);const photo=person.photo||'images/alpine-demo.png';const icon=L.divIcon({className:'motr-marker',iconSize:[52,52],iconAnchor:[26,52],html:`<button type="button" class="vehicle v4" aria-label="Sélectionner ${person.name}" data-person="${person.name}"><img src="${photo}" alt="" aria-hidden="true"></button>`});if(!marker){marker=L.marker([person.lat,person.lng],{icon,title:person.name}).addTo(map);marker.on('click',()=>{mapCard.hidden=false;document.getElementById('message').disabled=false;document.getElementById('map-name').textContent=person.name;document.getElementById('map-detail').textContent=`En ligne · ${person.vehicle} · ${distanceKm(person).toFixed(1).replace('.',',')} km de Hasnon`;document.getElementById('message').textContent='Voir le profil';window.motrSelectExternalPerson?.(person);});liveMarkers.set(person.id,marker);}marker.setLatLng([person.lat,person.lng]).setIcon(icon);}for(const [id,marker] of liveMarkers)if(!seen.has(id)){map.removeLayer(marker);liveMarkers.delete(id);}}catch(_){} }
+  const clearSelection = () => {
+    mapCard.hidden = true;
+    document.getElementById('map-name').textContent = 'Aucun utilisateur sélectionné';
+    document.getElementById('map-detail').textContent = 'Clique sur un véhicule ou un profil pour afficher sa fiche.';
+    document.getElementById('message').disabled = true;
+    document.querySelectorAll('#real-map .vehicle').forEach(button => button.classList.remove('selected'));
+  };
   const select = name => {
+    mapCard.hidden = false;
+    document.getElementById('message').disabled = false;
     document.getElementById('map-name').textContent = name;
     const person = demo.find(item => item.name === name);
     document.getElementById('map-detail').textContent = person ? `Profil de démonstration · ${distanceKm(person).toFixed(1).replace('.',',')} km de Hasnon` : 'Profil de démonstration · près de Hasnon';
@@ -56,7 +66,8 @@
     const card = [...document.querySelectorAll('.nearby .person[data-person]')].find(item => item.dataset.person === person.name);
     if (card) card.querySelector('small').textContent = `${person.name.split(' · ')[1]} · ${distanceKm(person).toFixed(1).replace('.',',')} km de Hasnon`;
   });
-  select(demo[0].name);
+  clearSelection();
+  map.on('click',event=>{if(!event.originalEvent?.target?.closest('.leaflet-marker-icon'))clearSelection();});
 
   function setOnline(value) {
     online = value;
