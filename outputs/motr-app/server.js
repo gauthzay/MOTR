@@ -55,7 +55,7 @@ function tileResponse(req, res, pathname) {
 }
 
 const api = async (req, res, pathname) => {
-  if (req.method === 'GET' && pathname === '/api/state') return json(res, 200, readState());
+  if (req.method === 'GET' && pathname === '/api/state') {const state=readState(),account=cardexApi.getAuthenticatedAccount(req);return json(res,200,{...state,posts:(state.posts||[]).map(({likedBy,...post})=>({...post,liked:Boolean(account&&Array.isArray(likedBy)&&likedBy.includes(account.id))}))});}
   if (req.method === 'GET' && pathname === '/api/events') return json(res, 200, { events: readState().events || [] });
   if (req.method === 'GET' && pathname === '/api/forum') return json(res, 200, { threads: readState().forumThreads || [] });
   if (req.method !== 'POST') return json(res, 405, { error:'Méthode non autorisée' });
@@ -76,15 +76,15 @@ const api = async (req, res, pathname) => {
       if (!account) return json(res, 401, { error:'Connecte-toi pour interagir avec la communauté.' });
       item = state.posts.find(post => post.id === reaction[1]); if (!item) return json(res, 404, { error:'Publication introuvable' });
       item.likes = Number(item.likes || 0); item.shares = Number(item.shares || 0); item.comments = Array.isArray(item.comments) ? item.comments : [];
-      if (reaction[2] === 'like') item.likes += 1;
+      if (reaction[2] === 'like') { item.likedBy=Array.isArray(item.likedBy)?item.likedBy:[];const likedIndex=item.likedBy.indexOf(account.id);if(likedIndex>=0){item.likedBy.splice(likedIndex,1);item.likes=Math.max(0,item.likes-1);}else{item.likedBy.push(account.id);item.likes+=1;} }
       if (reaction[2] === 'share') item.shares += 1;
       if (reaction[2] === 'comments') { const comment = text(body.text, 280); if (!comment) return json(res, 400, { error:'Commentaire vide' }); item.comments.push({ id:randomUUID(), author:account.name, text:comment, createdAt:new Date().toISOString() }); }
-      writeState(state); return json(res, 200, item);
+      writeState(state);const {likedBy=[],...publicItem}=item;return json(res,200,{...publicItem,liked:likedBy.includes(account.id)});
     }
     if (pathname === '/api/posts') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour publier.' });
       const bodyText = text(body.text, 700), category=text(body.category,30)||'Général', image=typeof body.image==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)&&body.image.length<=2_500_000?body.image:''; if (!bodyText&&!image) return json(res, 400, { error:'Ajoute un texte ou une photo pour publier.' });
-      item = { id:randomUUID(), ownerId:account.id, text:bodyText, category, image, author:account.name, city:'Hasnon', likes:0, shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
+      item = { id:randomUUID(), ownerId:account.id, text:bodyText, category, image, author:account.name, profilePhoto:typeof account.profilePhoto==='string'?account.profilePhoto:'', city:'', likes:0, likedBy:[], shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
     } else if (pathname === '/api/forum') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour lancer une discussion.' });
       const title=text(body.title,120), bodyText=text(body.text,2500), category=text(body.category,48)||'Général';if(!title||!bodyText)return json(res,400,{error:'Un titre et un message sont requis.'});
@@ -95,7 +95,13 @@ const api = async (req, res, pathname) => {
     } else if (pathname === '/api/groups') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer un groupe.' });
       const name = text(body.name, 70), topics=groupTopics(body), description=text(body.description,500), image=typeof body.image==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)&&body.image.length<=2_500_000?body.image:''; if (!name) return json(res, 400, { error:'Nom du groupe requis' });
-      item = { id:randomUUID(), ownerId:account.id, ownerName:account.name, name, topic:topics[0]||'Communauté', topics, description, image, createdAt:new Date().toISOString() }; state.groups.unshift(item);
+      item = { id:randomUUID(), ownerId:account.id, ownerName:account.name, memberIds:[account.id], name, topic:topics[0]||'Communauté', topics, description, image, createdAt:new Date().toISOString() }; state.groups.unshift(item);
+    } else if ((item=pathname.match(/^\/api\/groups\/([^/]+)\/join$/))) {
+      if (!account) return json(res,401,{error:'Connecte-toi pour rejoindre un groupe.'});
+      const group=state.groups.find(candidate=>candidate.id===item[1]);if(!group)return json(res,404,{error:'Groupe introuvable.'});
+      group.memberIds=Array.isArray(group.memberIds)?group.memberIds:[];if(!group.memberIds.includes(group.ownerId))group.memberIds.unshift(group.ownerId);
+      if(!group.memberIds.includes(account.id))group.memberIds.push(account.id);
+      writeState(state);return json(res,200,group);
     } else if ((item=pathname.match(/^\/api\/groups\/([^/]+)$/))) {
       if (!account) return json(res, 401, { error:'Connecte-toi pour modifier un groupe.' });
       const group=state.groups.find(candidate=>candidate.id===item[1]); if(!group)return json(res,404,{error:'Groupe introuvable.'});
@@ -120,10 +126,10 @@ const server=http.createServer(async (req,res) => {
   if (await cardexApi(req,res,pathname)) return;
   if (pathname.startsWith('/api/')) return api(req,res,pathname);
   const clean = pathname === '/' ? '/index.html' : pathname;
-  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/profile-links.js','/radius.js','/cardex.js','/cardex-catalog.js','/social.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
+  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/radius.js','/cardex.js','/cardex-catalog.js','/social.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
   if (!allowed.has(clean) && !/^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(clean)) return json(res,404,{error:'Page introuvable'});
   const file = path.resolve(root, '.' + clean);
   if (!file.startsWith(root)) return json(res,403,{error:'Accès refusé'});
   fs.readFile(file, (error, data) => { if (error) return res.end(error.code === 'ENOENT' ? 'Page introuvable' : 'Erreur serveur'); res.writeHead(200, {'Content-Type':contentTypes[path.extname(file)] || 'application/octet-stream','Cache-Control':'no-store'}); res.end(data); });
 });
-Promise.all([cloudStore.ready(),cardexApi.ready()]).then(()=>server.listen(port,host, () => console.log(`MOTR. est prêt sur http://${host}:${port}`))).catch(error=>{console.error(error);process.exit(1);});
+Promise.all([cloudStore.ready(),cardexApi.ready]).then(()=>server.listen(port,host, () => console.log(`MOTR. est prêt sur http://${host}:${port}`))).catch(error=>{console.error(error);process.exit(1);});
