@@ -81,8 +81,8 @@ const api = async (req, res, pathname) => {
     }
     if (pathname === '/api/posts') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour publier.' });
-      const bodyText = text(body.text, 700); if (!bodyText) return json(res, 400, { error:'Publication vide' });
-      item = { id:randomUUID(), ownerId:account.id, text:bodyText, author:account.name, city:'Hasnon', likes:0, shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
+      const bodyText = text(body.text, 700), category=text(body.category,30)||'Général'; if (!bodyText) return json(res, 400, { error:'Publication vide' });
+      item = { id:randomUUID(), ownerId:account.id, text:bodyText, category, author:account.name, city:'Hasnon', likes:0, shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
     } else if (pathname === '/api/groups') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer un groupe.' });
       const name = text(body.name, 70), topic = text(body.topic, 40); if (!name) return json(res, 400, { error:'Nom du groupe requis' });
@@ -103,7 +103,7 @@ const server=http.createServer(async (req,res) => {
   if (await cardexApi(req,res,pathname)) return;
   if (pathname.startsWith('/api/')) return api(req,res,pathname);
   const clean = pathname === '/' ? '/index.html' : pathname;
-  const allowed = new Set(['/index.html','/sync.js','/v0.js','/map.js','/profile-links.js','/radius.js','/cardex.js','/cardex-catalog.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
+  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/profile-links.js','/radius.js','/cardex.js','/cardex-catalog.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
   if (!allowed.has(clean) && !/^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(clean)) return json(res,404,{error:'Page introuvable'});
   const file = path.resolve(root, '.' + clean);
   if (!file.startsWith(root)) return json(res,403,{error:'Accès refusé'});

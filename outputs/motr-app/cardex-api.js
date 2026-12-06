@@ -15,7 +15,7 @@ function json(res,status,data,cookie){res.writeHead(status,{'Content-Type':'appl
 async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>9000000)throw Error('Données trop volumineuses.');}return JSON.parse(raw||'{}');}
 function clean(v,max=90){return typeof v==='string'?v.trim().slice(0,max):'';}
 function publicUser(u){return {id:u.id,name:u.name,models:u.models,captures:u.captures,profilePhoto:typeof u.profilePhoto==='string'?u.profilePhoto:'',interests:Array.isArray(u.interests)?u.interests:[]};}
-function accountUser(u){return {...publicUser(u),email:u.email,firstName:u.firstName,lastName:u.lastName,birthDate:u.birthDate,garage:Array.isArray(u.garage)?u.garage:[],friends:Array.isArray(u.friends)?u.friends:[],rideInvitations:Array.isArray(u.rideInvitations)?u.rideInvitations:[]};}
+function accountUser(u){return {...publicUser(u),email:u.email,firstName:u.firstName,lastName:u.lastName,birthDate:u.birthDate,garage:Array.isArray(u.garage)?u.garage:[],friends:Array.isArray(u.friends)?u.friends:[],following:Array.isArray(u.following)?u.following:(Array.isArray(u.friends)?u.friends:[]),rideInvitations:Array.isArray(u.rideInvitations)?u.rideInvitations:[]};}
 function validBirthDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const date=new Date(`${value}T00:00:00Z`);if(Number.isNaN(date.getTime())||date.toISOString().slice(0,10)!==value)return false;const today=new Date();let age=today.getUTCFullYear()-date.getUTCFullYear();const beforeBirthday=today.getUTCMonth()<date.getUTCMonth()||(today.getUTCMonth()===date.getUTCMonth()&&today.getUTCDate()<date.getUTCDate());if(beforeBirthday)age--;return age>=13&&age<=100;}
 module.exports=async(req,res,pathname)=>{
   if(!pathname.startsWith('/api/cardex/'))return false;
@@ -26,7 +26,7 @@ module.exports=async(req,res,pathname)=>{
     if(pathname==='/api/cardex/me'&&req.method==='GET'){json(res,200,{user:user?accountUser(user):null});return true;}
     if(pathname==='/api/cardex/presence/public'&&req.method==='GET'){const now=Date.now();const users=db.users.filter(account=>{const p=account.presence;return p?.online&&(p.expiresAt===null||p.expiresAt===undefined?Date.parse(p.updatedAt)>now-15*60*1000:Date.parse(p.expiresAt)>now);}).map(account=>({id:account.id,name:account.name,lat:account.presence.lat,lng:account.presence.lng,vehicle:account.garage?.[0]?.brand&&account.garage?.[0]?.model?`${account.garage[0].brand} ${account.garage[0].model}`:'Passionné MOTR',photo:account.profilePhoto||account.garage?.[0]?.images?.[0]||account.garage?.[0]?.image||'',interests:account.interests||[],expiresAt:account.presence.expiresAt||null}));json(res,200,{users});return true;}
     if(pathname==='/api/cardex/logout'&&req.method==='POST'){sessions.delete(token);saveSessions();json(res,200,{ok:true},'motr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return true;}
-    if(req.method!=='POST'&&!(req.method==='GET'&&(pathname==='/api/cardex/garage'||pathname==='/api/cardex/friends'||pathname==='/api/cardex/presence/public'))){json(res,405,{error:'Méthode non autorisée.'});return true;}
+    if(req.method!=='POST'&&!(req.method==='GET'&&(pathname==='/api/cardex/garage'||pathname==='/api/cardex/friends'||pathname==='/api/cardex/following'||pathname==='/api/cardex/presence/public'))){json(res,405,{error:'Méthode non autorisée.'});return true;}
     if(pathname==='/api/cardex/register'||pathname==='/api/cardex/login'){
       const key=req.socket.remoteAddress, now=Date.now();const previous=(attempts.get(key)||[]).filter(t=>t>now-60000);
       if(previous.length>=12){json(res,429,{error:'Trop de tentatives. Réessaie dans une minute.'});return true;}attempts.set(key,[...previous,now]);
@@ -40,7 +40,7 @@ module.exports=async(req,res,pathname)=>{
         if(account){json(res,409,{error:'Ce pseudo est déjà utilisé.'});return true;}
         const salt=crypto.randomBytes(16).toString('hex'),hash=(await scrypt(password,salt,64)).toString('hex');
         const latest=read();if(latest.users.some(u=>u.name.toLocaleLowerCase()===name.toLocaleLowerCase()||u.email?.toLocaleLowerCase()===email)){json(res,409,{error:'Ce pseudo ou cet email est déjà utilisé.'});return true;}
-        account={id:crypto.randomUUID(),name,email,firstName,lastName,birthDate,salt,hash,models:[],captures:{},garage:[],friends:[],rideInvitations:[],profilePhoto:'',interests:[]};latest.users.push(account);save(latest);
+        account={id:crypto.randomUUID(),name,email,firstName,lastName,birthDate,salt,hash,models:[],captures:{},garage:[],friends:[],following:[],rideInvitations:[],profilePhoto:'',interests:[]};latest.users.push(account);save(latest);
       }else{
         if(!account){json(res,401,{error:'Pseudo ou mot de passe incorrect.'});return true;}
         const hash=await scrypt(password,account.salt,64);
@@ -70,6 +70,10 @@ module.exports=async(req,res,pathname)=>{
     }
     if(pathname==='/api/cardex/friends/remove'){
       const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil ami requis.'});return true;}const friends=Array.isArray(owner.friends)?owner.friends:[];owner.friends=friends.filter(friend=>friend.name!==name);save(latest);json(res,200,{friends:owner.friends});return true;
+    }
+    if(pathname==='/api/cardex/following'&&req.method==='GET'){json(res,200,{following:Array.isArray(owner.following)?owner.following:[]});return true;}
+    if(pathname==='/api/cardex/follow'||pathname==='/api/cardex/unfollow'){
+      const name=clean(input.name,60);if(!name){json(res,400,{error:'Profil requis.'});return true;}const target=latest.users.find(candidate=>candidate.name?.toLocaleLowerCase()===name.toLocaleLowerCase());if(target&&target.id===owner.id){json(res,400,{error:'Tu ne peux pas te suivre toi-même.'});return true;}const following=Array.isArray(owner.following)?owner.following:[];const exists=following.some(item=>item.name===name);if(pathname.endsWith('/follow')&&!exists)following.push({id:target?.id||crypto.randomUUID(),name,createdAt:new Date().toISOString()});if(pathname.endsWith('/unfollow'))owner.following=following.filter(item=>item.name!==name);else owner.following=following;save(latest);json(res,200,{following:owner.following});return true;
     }
     if(pathname==='/api/cardex/rides'){
       const targetName=clean(input.targetName,60), eventId=clean(input.eventId,80), eventTitle=clean(input.eventTitle,80), date=clean(input.date,30), message=clean(input.message,280);if(!targetName||!eventId||!eventTitle){json(res,400,{error:'Profil et évènement de balade requis.'});return true;}const rides=Array.isArray(owner.rideInvitations)?owner.rideInvitations:[];const invitation={id:crypto.randomUUID(),targetName,eventId,eventTitle,date,message,createdAt:new Date().toISOString(),status:'envoyée'};rides.unshift(invitation);owner.rideInvitations=rides;save(latest);json(res,201,{invitation,rideInvitations:rides});return true;
