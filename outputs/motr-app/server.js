@@ -132,7 +132,7 @@ const server=http.createServer(async (req,res) => {
   if (await cardexApi(req,res,pathname)) return;
   if (pathname.startsWith('/api/')) return api(req,res,pathname);
   const clean = pathname === '/' ? '/index.html' : pathname;
-  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/radius.js','/cardex.js','/cardex-catalog.js','/social.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
+  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/radius.js','/cardex.js','/cardex-catalog.js','/social.js','/group-chat.js','/messenger.js','/messages.css','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
   if (!allowed.has(clean) && !/^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(clean)) return json(res,404,{error:'Page introuvable'});
   const file = path.resolve(root, '.' + clean);
   if (!file.startsWith(root)) return json(res,403,{error:'Accès refusé'});
