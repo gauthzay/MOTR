@@ -16,7 +16,7 @@ const contentTypes = { '.css':'text/css; charset=utf-8', '.html':'text/html; cha
 
 function blankState() { return { posts: [], groups: [], vehicles: [], events: [], forumThreads: [] }; }
 function readState() { return { ...blankState(), ...cloudStore.read('community',dataFile,blankState) }; }
-function writeState(state) { cloudStore.save('community',dataFile,state); }
+function writeState(state) { return cloudStore.save('community',dataFile,state); }
 function json(res, status, value) { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' }); res.end(JSON.stringify(value)); }
 function readJson(req) { return new Promise((resolve, reject) => { let raw=''; req.on('data', chunk => { raw += chunk; if (raw.length > 3_000_000) { reject(new Error('Payload trop volumineux')); req.destroy(); } }); req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch (_) { reject(new Error('JSON invalide')); } }); req.on('error', reject); }); }
 function text(value, limit=180) { return typeof value === 'string' ? value.trim().slice(0, limit) : ''; }
@@ -56,20 +56,24 @@ function tileResponse(req, res, pathname) {
 
 const api = async (req, res, pathname) => {
   if (req.method === 'GET' && pathname === '/api/state') {const state=readState(),account=cardexApi.getAuthenticatedAccount(req);return json(res,200,{...state,posts:(state.posts||[]).map(({likedBy,...post})=>({...post,liked:Boolean(account&&Array.isArray(likedBy)&&likedBy.includes(account.id))}))});}
-  if (req.method === 'GET' && pathname === '/api/events') return json(res, 200, { events: readState().events || [] });
-  if (req.method === 'GET' && pathname === '/api/forum') return json(res, 200, { threads: readState().forumThreads || [] });
+  if (req.method === 'GET' && pathname === '/api/events') {const state=await cloudStore.readFresh('community',dataFile,blankState);return json(res,200,{events:state.events||[]});}
+  if (req.method === 'GET' && pathname === '/api/forum') {const state=await cloudStore.readFresh('community',dataFile,blankState);return json(res,200,{threads:state.forumThreads||[]});}
+  const groupDiscussion=pathname.match(/^\/api\/groups\/([^/]+)\/messages$/);
+  if(req.method==='GET'&&groupDiscussion){const account=cardexApi.getAuthenticatedAccount(req);if(!account)return json(res,401,{error:'Connecte-toi pour lire cette discussion.'});const state=await cloudStore.readFresh('community',dataFile,blankState),group=state.groups.find(candidate=>candidate.id===groupDiscussion[1]);if(!group)return json(res,404,{error:'Groupe introuvable.'});if(!(group.memberIds||[]).includes(account.id)&&group.ownerId!==account.id)return json(res,403,{error:'Rejoins ce groupe pour lire sa discussion.'});return json(res,200,{messages:(Array.isArray(group.messages)?group.messages:[]).slice(-200)});}
   if (req.method !== 'POST') return json(res, 405, { error:'Méthode non autorisée' });
   try {
-    const body = await readJson(req); const state = readState(); let item; const account = cardexApi.getAuthenticatedAccount(req);
+    const body = await readJson(req); const state = await cloudStore.readFresh('community',dataFile,blankState); let item; const account = cardexApi.getAuthenticatedAccount(req);
     if (pathname === '/api/events') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer une balade.' });
       const title=text(body.title,80), date=text(body.date,30), place=text(body.place,120), description=text(body.description,500), maxParticipants=Math.max(2,Math.min(200,Number(body.maxParticipants)||20));
       if (!title || !date || !place) return json(res,400,{error:'Titre, date et lieu sont requis.'});
-      const kind=body.kind==='gathering'?'gathering':'ride';item={id:randomUUID(),ownerId:account.id,ownerName:account.name,title,date,place,description,kind,maxParticipants,participants:[account.name],createdAt:new Date().toISOString()};state.events.unshift(item);writeState(state);return json(res,201,item);
+      const kind=body.kind==='gathering'?'gathering':'ride';item={id:randomUUID(),ownerId:account.id,ownerName:account.name,title,date,place,description,kind,maxParticipants,participants:[account.name],createdAt:new Date().toISOString()};state.events.unshift(item);await writeState(state);return json(res,201,item);
     }
+    const eventComments=pathname.match(/^\/api\/events\/([^/]+)\/comments$/);
+    if(eventComments){if(!account)return json(res,401,{error:'Connecte-toi pour participer à la discussion.'});const event=state.events.find(candidate=>candidate.id===eventComments[1]);if(!event)return json(res,404,{error:'Évènement introuvable.'});const comment=text(body.text,1000);if(!comment)return json(res,400,{error:'Écris un message avant de l’envoyer.'});event.comments=Array.isArray(event.comments)?event.comments:[];const entry={id:randomUUID(),authorId:account.id,author:account.name,text:comment,createdAt:new Date().toISOString()};event.comments.push(entry);await writeState(state);if(event.ownerId&&event.ownerId!==account.id)await cardexApi.addNotificationToAccount(event.ownerId,{id:randomUUID(),type:'event-comment',actorId:account.id,actorName:account.name,title:'Nouveau commentaire',text:`${account.name} a répondu à « ${event.title} ».`,target:'events',targetId:event.id,createdAt:entry.createdAt,read:false});return json(res,201,event);}
     if (pathname === '/api/events/join') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour participer à une balade.' });
-      const eventId=text(body.eventId,80), event=state.events.find(candidate=>candidate.id===eventId);if(!event)return json(res,404,{error:'Évènement introuvable.'});event.participants=Array.isArray(event.participants)?event.participants:[];if(event.participants.includes(account.name))return json(res,200,event);if(event.participants.length>=event.maxParticipants)return json(res,409,{error:'Cet évènement est complet.'});event.participants.push(account.name);writeState(state);return json(res,200,event);
+      const eventId=text(body.eventId,80), event=state.events.find(candidate=>candidate.id===eventId);if(!event)return json(res,404,{error:'Évènement introuvable.'});event.participants=Array.isArray(event.participants)?event.participants:[];if(event.participants.includes(account.name))return json(res,200,event);if(event.participants.length>=event.maxParticipants)return json(res,409,{error:'Cet évènement est complet.'});event.participants.push(account.name);await writeState(state);return json(res,200,event);
     }
     const reaction = pathname.match(/^\/api\/posts\/([^/]+)\/(like|share|comments)$/);
     if (reaction) {
@@ -79,7 +83,7 @@ const api = async (req, res, pathname) => {
       if (reaction[2] === 'like') { item.likedBy=Array.isArray(item.likedBy)?item.likedBy:[];const likedIndex=item.likedBy.indexOf(account.id);if(likedIndex>=0){item.likedBy.splice(likedIndex,1);item.likes=Math.max(0,item.likes-1);}else{item.likedBy.push(account.id);item.likes+=1;} }
       if (reaction[2] === 'share') item.shares += 1;
       if (reaction[2] === 'comments') { const comment = text(body.text, 280); if (!comment) return json(res, 400, { error:'Commentaire vide' }); item.comments.push({ id:randomUUID(), author:account.name, text:comment, createdAt:new Date().toISOString() }); }
-      writeState(state);const {likedBy=[],...publicItem}=item;return json(res,200,{...publicItem,liked:likedBy.includes(account.id)});
+      await writeState(state);const {likedBy=[],...publicItem}=item;return json(res,200,{...publicItem,liked:likedBy.includes(account.id)});
     }
     if (pathname === '/api/posts') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour publier.' });
@@ -91,7 +95,7 @@ const api = async (req, res, pathname) => {
       item={id:randomUUID(),ownerId:account.id,author:account.name,title,text:bodyText,category,comments:[],createdAt:new Date().toISOString()};state.forumThreads=Array.isArray(state.forumThreads)?state.forumThreads:[];state.forumThreads.unshift(item);
     } else if ((item=pathname.match(/^\/api\/forum\/([^/]+)\/comments$/))) {
       if (!account) return json(res, 401, { error:'Connecte-toi pour répondre.' });
-      const thread=state.forumThreads.find(candidate=>candidate.id===item[1]);if(!thread)return json(res,404,{error:'Discussion introuvable.'});const comment=text(body.text,1200);if(!comment)return json(res,400,{error:'Écris une réponse avant de l’envoyer.'});thread.comments=Array.isArray(thread.comments)?thread.comments:[];thread.comments.push({id:randomUUID(),ownerId:account.id,author:account.name,text:comment,createdAt:new Date().toISOString()});writeState(state);return json(res,201,thread);
+      const thread=state.forumThreads.find(candidate=>candidate.id===item[1]);if(!thread)return json(res,404,{error:'Discussion introuvable.'});const comment=text(body.text,1200);if(!comment)return json(res,400,{error:'Écris une réponse avant de l’envoyer.'});thread.comments=Array.isArray(thread.comments)?thread.comments:[];thread.comments.push({id:randomUUID(),ownerId:account.id,author:account.name,text:comment,createdAt:new Date().toISOString()});await writeState(state);return json(res,201,thread);
     } else if (pathname === '/api/groups') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer un groupe.' });
       const name = text(body.name, 70), topics=groupTopics(body), description=text(body.description,500), image=typeof body.image==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)&&body.image.length<=2_500_000?body.image:''; if (!name) return json(res, 400, { error:'Nom du groupe requis' });
@@ -101,7 +105,9 @@ const api = async (req, res, pathname) => {
       const group=state.groups.find(candidate=>candidate.id===item[1]);if(!group)return json(res,404,{error:'Groupe introuvable.'});
       group.memberIds=Array.isArray(group.memberIds)?group.memberIds:[];if(!group.memberIds.includes(group.ownerId))group.memberIds.unshift(group.ownerId);
       if(!group.memberIds.includes(account.id))group.memberIds.push(account.id);
-      writeState(state);return json(res,200,group);
+      await writeState(state);return json(res,200,group);
+    } else if ((item=pathname.match(/^\/api\/groups\/([^/]+)\/messages$/))) {
+      if(!account)return json(res,401,{error:'Connecte-toi pour participer à cette discussion.'});const group=state.groups.find(candidate=>candidate.id===item[1]);if(!group)return json(res,404,{error:'Groupe introuvable.'});group.memberIds=Array.isArray(group.memberIds)?group.memberIds:[];if(!group.memberIds.includes(account.id)&&group.ownerId!==account.id)return json(res,403,{error:'Rejoins ce groupe pour écrire dans sa discussion.'});const message=text(body.text,1000);if(!message)return json(res,400,{error:'Écris un message avant de l’envoyer.'});group.messages=Array.isArray(group.messages)?group.messages:[];const entry={id:randomUUID(),authorId:account.id,author:account.name,text:message,createdAt:new Date().toISOString()};group.messages.push(entry);if(group.messages.length>2000)group.messages=group.messages.slice(-2000);await writeState(state);return json(res,201,{messages:group.messages,entry});
     } else if ((item=pathname.match(/^\/api\/groups\/([^/]+)$/))) {
       if (!account) return json(res, 401, { error:'Connecte-toi pour modifier un groupe.' });
       const group=state.groups.find(candidate=>candidate.id===item[1]); if(!group)return json(res,404,{error:'Groupe introuvable.'});
@@ -109,13 +115,13 @@ const api = async (req, res, pathname) => {
       const name=text(body.name,70),topics=groupTopics(body);if(!name)return json(res,400,{error:'Nom du groupe requis.'});
       group.name=name;group.topics=topics;group.topic=topics[0]||'Communauté';group.description=text(body.description,500);
       if(body.clearImage===true)group.image='';else if(typeof body.image==='string'&&body.image){if(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)||body.image.length>2_500_000)return json(res,400,{error:'La photo doit être une image de moins de 2 Mo.'});group.image=body.image;}
-      writeState(state);return json(res,200,group);
+      await writeState(state);return json(res,200,group);
     } else if (pathname === '/api/vehicles') {
       const brand=text(body.brand,50), model=text(body.model,70); if (!brand || !model) return json(res,400,{error:'Marque et modèle requis'});
       const image = typeof body.image === 'string' && body.image.length < 2_500_000 ? body.image : '';
       item = { id:randomUUID(), brand, model, power:text(body.power,20), year:text(body.year,10), fuel:text(body.fuel,25), image, createdAt:new Date().toISOString() }; state.vehicles.unshift(item);
     } else return json(res, 404, { error:'Route inconnue' });
-    writeState(state); return json(res, 201, item);
+    await writeState(state); return json(res, 201, item);
   } catch (error) { return json(res, 400, { error:error.message || 'Requête invalide' }); }
 };
 

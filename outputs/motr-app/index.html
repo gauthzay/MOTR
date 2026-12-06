@@ -11,6 +11,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="messages.css?v=1">
   <style>[data-radius-item][hidden]{display:none!important}.radius-bar{margin:24px 32px 0;padding:16px;background:#1c1f24;border-radius:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.radius-bar p,.radius-results{font-size:12px;color:#a7abb3}.radius-bar p{margin-top:4px}.radius-bar input[type=range]{accent-color:#e9482f;flex:1;min-width:120px}.radius-bar output{color:#f7c844;font-weight:700}.radius-all{white-space:nowrap}.radius-results{margin-top:12px}@media(max-width:760px){.radius-bar{margin:16px 16px 0}.radius-bar>div{width:100%}}</style>
   <style>.discovery-link{display:block;width:100%;text-align:left;background:#272b31;color:#f7c844;border:1px solid #515862;border-radius:10px;padding:12px;margin-top:8px;font:inherit;cursor:pointer}.discovery-link:hover{background:#343940}.discovery-link:focus-visible{outline:2px solid #f7c844;outline-offset:3px}.outing-link{font-weight:700}</style>
   <style>.radius-bar{display:none!important}@keyframes motr-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}.view.active{animation:motr-enter .28s ease-out}.button,.person,.group,.post,.vehicle-card,.event-card,.account-panel,.dex-cell{transition:transform .2s ease,background .2s ease,border-color .2s ease,box-shadow .2s ease}.button:hover{transform:translateY(-1px)}.person:hover,.group:hover,.post:hover,.vehicle-card:hover,.event-card:hover,.account-panel:hover{box-shadow:0 10px 24px #0002}.preference-range{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;color:var(--ink);font-weight:700;margin:14px 0}.preference-range input{grid-column:1/-1;width:100%;accent-color:var(--fire)}.preference-range output{color:var(--headlight)}</style>
@@ -162,7 +163,7 @@
       <dialog id="presence-dialog"><form method="dialog" class="modal presence-form"><h2>Apparaître en ligne</h2><p class="dex-help">Choisis combien de temps ta position sera visible par la communauté.</p><fieldset><legend>Durée de partage</legend><label class="presence-option"><input type="radio" name="presence-duration" value="1800" checked><span><strong>30 minutes</strong><small>Pour une rencontre rapide</small></span></label><label class="presence-option"><input type="radio" name="presence-duration" value="3600"><span><strong>1 heure</strong><small>Le format le plus utilisé</small></span></label><label class="presence-option"><input type="radio" name="presence-duration" value="7200"><span><strong>2 heures</strong><small>Pour une balade complète</small></span></label><label class="presence-option"><input type="radio" name="presence-duration" value="0"><span><strong>Jusqu’à désactivation</strong><small>Tu restes visible jusqu’à ton action</small></span></label></fieldset><footer><button class="button secondary" value="cancel">Annuler</button><button class="button primary" id="confirm-presence" value="default">Continuer</button></footer></form></dialog>
       <dialog id="visibility-invite"><section class="modal"><div class="dialog-head"><div><h2>Être proposé sur la carte ?</h2><p class="intro">Les passionnés pourront plus facilement te retrouver autour d’eux.</p></div></div><p class="dex-help">Active cette préférence pour être proposé comme passionné visible. Ta position ne sera pas partagée maintenant : tu restes hors ligne jusqu’à ce que tu l’actives sur la carte et choisisses une durée.</p><footer><button class="button secondary" type="button" id="visibility-invite-later">Pas maintenant</button><button class="button primary" type="button" id="visibility-invite-enable">Activer la préférence</button></footer></section></dialog>
       <section class="view" id="feed">
-        <header class="topbar"><div><h1>Le garage social</h1><p class="intro">Posts, sorties et discussions de passionnés.</p></div><div class="feed-top-actions"><button class="notification-button" id="notifications-open" aria-label="Ouvrir l’historique des notifications" title="Notifications">♢<span class="notification-badge" id="notifications-badge" hidden>0</span></button></div></header>
+        <header class="topbar"><div><h1>Le garage social</h1><p class="intro">Posts, sorties et discussions de passionnés.</p></div><div class="feed-top-actions"><button class="notification-button" id="messages-open" aria-label="Ouvrir les messages" title="Messages">◌</button><button class="notification-button" id="notifications-open" aria-label="Ouvrir l’historique des notifications" title="Notifications">♢<span class="notification-badge" id="notifications-badge" hidden>0</span></button></div></header>
         <nav class="social-tabs" aria-label="Espaces du garage social"><button class="social-tab active" data-social-view="posts">Posts</button><button class="social-tab" data-social-view="events">Évènements</button><button class="social-tab" data-social-view="forum">Forum / Discussion</button></nav>
         <section class="social-page active" id="social-posts" data-social-page="posts">
           <label class="social-search"><span>⌕</span><input id="posts-search" type="search" placeholder="Rechercher un post, une voiture, une passion…" aria-label="Rechercher dans les posts"></label>
@@ -217,13 +218,15 @@
   </script>
   <script src="leaflet.js?v=1"></script>
   <script src="sync.js?v=8"></script>
-  <script src="v0.js?v=12"></script>
+  <script src="v0.js?v=14"></script>
   <script src="filters.js?v=2"></script>
   <script src="radius.js?v=3"></script>
   <script src="map.js?v=12"></script>
   <script src="cardex-catalog.js?v=1"></script>
   <script src="cardex.js?v=8"></script>
   <script src="social.js?v=1"></script>
+  <script src="group-chat.js?v=1"></script>
+  <script src="messenger.js?v=1"></script>
   <script>window.addEventListener('load',()=>{const target=location.hash.slice(1);if(target&&document.querySelector(`nav button[data-view="${target}"]`))document.querySelector(`nav button[data-view="${target}"]`).click();});</script>
   <script>if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}</script>
 </body>
