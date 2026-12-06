@@ -9,7 +9,7 @@
   const apply = scope => {
     const root = document.querySelector(`[data-filter-scope="${scope}"]`); if (!root) return;
     const filter = root.dataset.activeFilter || 'all';
-    const search = scope === 'groups' ? document.querySelector('#groups-search-input')?.value || '' : '';
+    const search = scope === 'groups' ? document.querySelector('#groups-search-input')?.value || '' : scope === 'feed' ? document.querySelector('#posts-search')?.value || '' : '';
     const selector = scope === 'feed' ? '#feed .post' : '#group-list .group';
     const items=[...document.querySelectorAll(selector)]; items.forEach(item => { item.hidden = !matches(item, filter, search); });
     const empty=document.querySelector(scope==='feed'?'#feed-empty':'#group-list .empty-state'); if(empty) empty.hidden=items.some(item=>!item.hidden);
@@ -19,6 +19,7 @@
   const feedFilters = document.querySelector('[data-filter-scope="feed"]');
   const groupFilters = document.querySelector('[data-filter-scope="groups"]');
   feedFilters?.addEventListener('click', event => { const button=event.target.closest('.filter-chip'); if(button){feedFilters.dataset.activeFilter=button.dataset.filter;apply('feed');} });
+  document.querySelector('#posts-search')?.addEventListener('input',()=>apply('feed'));
   groupFilters?.addEventListener('click', event => { const button=event.target.closest('.filter-chip'); if(button){groupFilters.dataset.activeFilter=button.dataset.filter;apply('groups');} });
   document.querySelector('#groups-search-toggle')?.addEventListener('click',()=>{const overlay=document.querySelector('#groups-search-overlay');overlay.hidden=false;overlay.querySelector('input').focus();});
   document.querySelector('#groups-search-close')?.addEventListener('click',()=>{const overlay=document.querySelector('#groups-search-overlay');overlay.hidden=true;overlay.querySelector('input').value='';apply('groups');});

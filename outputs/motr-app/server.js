@@ -14,7 +14,7 @@ const tileCacheFolder = path.join(dataFolder, 'tiles');
 const tileCacheMaxAge = 7 * 24 * 60 * 60 * 1000;
 const contentTypes = { '.css':'text/css; charset=utf-8', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon' };
 
-function blankState() { return { posts: [], groups: [], vehicles: [], events: [] }; }
+function blankState() { return { posts: [], groups: [], vehicles: [], events: [], forumThreads: [] }; }
 function readState() { return { ...blankState(), ...cloudStore.read('community',dataFile,blankState) }; }
 function writeState(state) { cloudStore.save('community',dataFile,state); }
 function json(res, status, value) { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' }); res.end(JSON.stringify(value)); }
@@ -56,6 +56,7 @@ function tileResponse(req, res, pathname) {
 const api = async (req, res, pathname) => {
   if (req.method === 'GET' && pathname === '/api/state') return json(res, 200, readState());
   if (req.method === 'GET' && pathname === '/api/events') return json(res, 200, { events: readState().events || [] });
+  if (req.method === 'GET' && pathname === '/api/forum') return json(res, 200, { threads: readState().forumThreads || [] });
   if (req.method !== 'POST') return json(res, 405, { error:'Méthode non autorisée' });
   try {
     const body = await readJson(req); const state = readState(); let item; const account = cardexApi.getAuthenticatedAccount(req);
@@ -63,7 +64,7 @@ const api = async (req, res, pathname) => {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer une balade.' });
       const title=text(body.title,80), date=text(body.date,30), place=text(body.place,120), description=text(body.description,500), maxParticipants=Math.max(2,Math.min(200,Number(body.maxParticipants)||20));
       if (!title || !date || !place) return json(res,400,{error:'Titre, date et lieu sont requis.'});
-      item={id:randomUUID(),ownerId:account.id,ownerName:account.name,title,date,place,description,maxParticipants,participants:[account.name],createdAt:new Date().toISOString()};state.events.unshift(item);writeState(state);return json(res,201,item);
+      const kind=body.kind==='gathering'?'gathering':'ride';item={id:randomUUID(),ownerId:account.id,ownerName:account.name,title,date,place,description,kind,maxParticipants,participants:[account.name],createdAt:new Date().toISOString()};state.events.unshift(item);writeState(state);return json(res,201,item);
     }
     if (pathname === '/api/events/join') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour participer à une balade.' });
@@ -81,8 +82,15 @@ const api = async (req, res, pathname) => {
     }
     if (pathname === '/api/posts') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour publier.' });
-      const bodyText = text(body.text, 700), category=text(body.category,30)||'Général'; if (!bodyText) return json(res, 400, { error:'Publication vide' });
-      item = { id:randomUUID(), ownerId:account.id, text:bodyText, category, author:account.name, city:'Hasnon', likes:0, shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
+      const bodyText = text(body.text, 700), category=text(body.category,30)||'Général', image=typeof body.image==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)&&body.image.length<=2_500_000?body.image:''; if (!bodyText&&!image) return json(res, 400, { error:'Ajoute un texte ou une photo pour publier.' });
+      item = { id:randomUUID(), ownerId:account.id, text:bodyText, category, image, author:account.name, city:'Hasnon', likes:0, shares:0, comments:[], createdAt:new Date().toISOString() }; state.posts.unshift(item);
+    } else if (pathname === '/api/forum') {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour lancer une discussion.' });
+      const title=text(body.title,120), bodyText=text(body.text,2500), category=text(body.category,48)||'Général';if(!title||!bodyText)return json(res,400,{error:'Un titre et un message sont requis.'});
+      item={id:randomUUID(),ownerId:account.id,author:account.name,title,text:bodyText,category,comments:[],createdAt:new Date().toISOString()};state.forumThreads=Array.isArray(state.forumThreads)?state.forumThreads:[];state.forumThreads.unshift(item);
+    } else if ((item=pathname.match(/^\/api\/forum\/([^/]+)\/comments$/))) {
+      if (!account) return json(res, 401, { error:'Connecte-toi pour répondre.' });
+      const thread=state.forumThreads.find(candidate=>candidate.id===item[1]);if(!thread)return json(res,404,{error:'Discussion introuvable.'});const comment=text(body.text,1200);if(!comment)return json(res,400,{error:'Écris une réponse avant de l’envoyer.'});thread.comments=Array.isArray(thread.comments)?thread.comments:[];thread.comments.push({id:randomUUID(),ownerId:account.id,author:account.name,text:comment,createdAt:new Date().toISOString()});writeState(state);return json(res,201,thread);
     } else if (pathname === '/api/groups') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer un groupe.' });
       const name = text(body.name, 70), topic = text(body.topic, 40); if (!name) return json(res, 400, { error:'Nom du groupe requis' });
@@ -103,7 +111,7 @@ const server=http.createServer(async (req,res) => {
   if (await cardexApi(req,res,pathname)) return;
   if (pathname.startsWith('/api/')) return api(req,res,pathname);
   const clean = pathname === '/' ? '/index.html' : pathname;
-  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/profile-links.js','/radius.js','/cardex.js','/cardex-catalog.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
+  const allowed = new Set(['/index.html','/sync.js','/v0.js','/filters.js','/map.js','/profile-links.js','/radius.js','/cardex.js','/cardex-catalog.js','/social.js','/cardex.css','/leaflet.js','/leaflet.css','/manifest.webmanifest','/icon.svg','/sw.js']);
   if (!allowed.has(clean) && !/^\/images\/[a-zA-Z0-9_-]+\.(png|jpg|webp)$/.test(clean)) return json(res,404,{error:'Page introuvable'});
   const file = path.resolve(root, '.' + clean);
   if (!file.startsWith(root)) return json(res,403,{error:'Accès refusé'});

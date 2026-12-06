@@ -16,7 +16,7 @@ if(process.env.DATABASE_URL){
     pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},max:3});
     readyPromise=(async()=>{
       await pool.query('CREATE TABLE IF NOT EXISTS motr_json_store (store_key TEXT PRIMARY KEY, payload JSONB NOT NULL)');
-      for(const [key,file,fallback] of [['cardex-users',path.join(dataRoot,'cardex-users.json'),()=>({users:[]})],['community',path.join(dataRoot,'motr-community.json'),()=>({posts:[],groups:[],vehicles:[],events:[]})]]){
+      for(const [key,file,fallback] of [['cardex-users',path.join(dataRoot,'cardex-users.json'),()=>({users:[]})],['community',path.join(dataRoot,'motr-community.json'),()=>({posts:[],groups:[],vehicles:[],events:[],forumThreads:[]})]]){
         const result=await pool.query('SELECT payload FROM motr_json_store WHERE store_key=$1',[key]);
         if(result.rows[0]) stores.set(key,result.rows[0].payload);
         else {const initial=readFile(file,fallback);stores.set(key,initial);await pool.query('INSERT INTO motr_json_store(store_key,payload) VALUES($1,$2)',[key,initial]);}
