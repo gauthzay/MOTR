@@ -146,7 +146,7 @@
     </aside>
     <main>
       <section class="view active" id="map">
-        <header class="topbar"><div><h1>En route autour de toi</h1><p class="intro" id="map-status">Carte réelle · recherche de ta position…</p></div><div class="map-actions"><button class="button secondary" id="locate">⌖ Me recentrer</button><button class="button primary" id="online" aria-pressed="false">● Apparaître en ligne</button></div></header>
+        <header class="topbar"><div><h1>En route autour de toi</h1><p class="intro" id="map-status">Carte réelle · recherche de ta position…</p></div><div class="map-actions"><button class="button secondary" id="locate">⌖ Me recentrer</button><button class="button primary" id="online" aria-pressed="false">● Apparaître en ligne</button><button class="button secondary" id="test-location" hidden>⌖ Choisir une position de test</button></div></header>
         <div class="map" aria-label="Carte interactive des passionnés automobiles"><div id="real-map" class="real-map"></div></div><div class="map-card selected-profile" hidden><div class="row"><b id="map-name">Aucun utilisateur sélectionné</b><span class="pill">Démo</span></div><small id="map-detail">Clique sur un véhicule ou un profil pour afficher sa fiche.</small><button class="button secondary" id="message" disabled>Voir le profil</button></div>
         <p class="map-note">Les 4 profils ci-dessous sont des exemples. Quand tu actives « Apparaître en ligne », ta position est partagée selon la durée choisie.</p>
         <div class="section-title"><h2>Passionnés en ligne</h2><span class="count" id="nearby-count">Recherche en cours…</span></div><div class="nearby" id="nearby-list"><p class="empty-state">Aucun passionné en ligne pour le moment.</p></div>
@@ -186,11 +186,11 @@
   </script>
   <script src="leaflet.js?v=1"></script>
   <script src="sync.js?v=2"></script>
-  <script src="v0.js?v=4"></script>
+  <script src="v0.js?v=5"></script>
   <script src="filters.js?v=1"></script>
   <script src="profile-links.js?v=1"></script>
   <script src="radius.js?v=1"></script>
-  <script src="map.js?v=8"></script>
+  <script src="map.js?v=9"></script>
   <script src="cardex-catalog.js?v=1"></script>
   <script src="cardex.js?v=3"></script>
   <script>window.addEventListener('load',()=>{const target=location.hash.slice(1);if(target&&document.querySelector(`nav button[data-view="${target}"]`))document.querySelector(`nav button[data-view="${target}"]`).click();});</script>
