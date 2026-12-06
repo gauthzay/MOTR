@@ -11,7 +11,8 @@
     const filter = root.dataset.activeFilter || 'all';
     const search = scope === 'groups' ? document.querySelector('#groups-search-input')?.value || '' : '';
     const selector = scope === 'feed' ? '#feed .post' : '#group-list .group';
-    document.querySelectorAll(selector).forEach(item => { item.hidden = !matches(item, filter, search); });
+    const items=[...document.querySelectorAll(selector)]; items.forEach(item => { item.hidden = !matches(item, filter, search); });
+    const empty=document.querySelector(scope==='feed'?'#feed-empty':'#group-list .empty-state'); if(empty) empty.hidden=items.some(item=>!item.hidden);
     root.querySelectorAll('.filter-chip').forEach(button => button.classList.toggle('active', button.dataset.filter === filter));
   };
   document.querySelectorAll('.content-filters').forEach(root => { root.dataset.activeFilter = 'all'; });
