@@ -20,6 +20,7 @@ function writeState(state) { cloudStore.save('community',dataFile,state); }
 function json(res, status, value) { res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' }); res.end(JSON.stringify(value)); }
 function readJson(req) { return new Promise((resolve, reject) => { let raw=''; req.on('data', chunk => { raw += chunk; if (raw.length > 3_000_000) { reject(new Error('Payload trop volumineux')); req.destroy(); } }); req.on('end', () => { try { resolve(JSON.parse(raw || '{}')); } catch (_) { reject(new Error('JSON invalide')); } }); req.on('error', reject); }); }
 function text(value, limit=180) { return typeof value === 'string' ? value.trim().slice(0, limit) : ''; }
+function groupTopics(body) { if(!Array.isArray(body.topics)){const legacy=text(body.topic,40);return legacy?[legacy]:[];}return [...new Set(body.topics.map(value=>text(value,40)).filter(Boolean))].slice(0,12); }
 
 function tileResponse(req, res, pathname) {
   const match = pathname.match(/^\/tiles\/(\d{1,2})\/(\d+)\/(\d+)\.png$/);
@@ -93,14 +94,14 @@ const api = async (req, res, pathname) => {
       const thread=state.forumThreads.find(candidate=>candidate.id===item[1]);if(!thread)return json(res,404,{error:'Discussion introuvable.'});const comment=text(body.text,1200);if(!comment)return json(res,400,{error:'Écris une réponse avant de l’envoyer.'});thread.comments=Array.isArray(thread.comments)?thread.comments:[];thread.comments.push({id:randomUUID(),ownerId:account.id,author:account.name,text:comment,createdAt:new Date().toISOString()});writeState(state);return json(res,201,thread);
     } else if (pathname === '/api/groups') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer un groupe.' });
-      const name = text(body.name, 70), topic = text(body.topic, 40), description=text(body.description,500), image=typeof body.image==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)&&body.image.length<=2_500_000?body.image:''; if (!name) return json(res, 400, { error:'Nom du groupe requis' });
-      item = { id:randomUUID(), ownerId:account.id, ownerName:account.name, name, topic:topic || 'Communauté', description, image, createdAt:new Date().toISOString() }; state.groups.unshift(item);
+      const name = text(body.name, 70), topics=groupTopics(body), description=text(body.description,500), image=typeof body.image==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)&&body.image.length<=2_500_000?body.image:''; if (!name) return json(res, 400, { error:'Nom du groupe requis' });
+      item = { id:randomUUID(), ownerId:account.id, ownerName:account.name, name, topic:topics[0]||'Communauté', topics, description, image, createdAt:new Date().toISOString() }; state.groups.unshift(item);
     } else if ((item=pathname.match(/^\/api\/groups\/([^/]+)$/))) {
       if (!account) return json(res, 401, { error:'Connecte-toi pour modifier un groupe.' });
       const group=state.groups.find(candidate=>candidate.id===item[1]); if(!group)return json(res,404,{error:'Groupe introuvable.'});
       if(group.ownerId!==account.id)return json(res,403,{error:'Seul le créateur peut modifier ce groupe.'});
-      const name=text(body.name,70),topic=text(body.topic,40);if(!name)return json(res,400,{error:'Nom du groupe requis.'});
-      group.name=name;group.topic=topic||'Communauté';group.description=text(body.description,500);
+      const name=text(body.name,70),topics=groupTopics(body);if(!name)return json(res,400,{error:'Nom du groupe requis.'});
+      group.name=name;group.topics=topics;group.topic=topics[0]||'Communauté';group.description=text(body.description,500);
       if(body.clearImage===true)group.image='';else if(typeof body.image==='string'&&body.image){if(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image)||body.image.length>2_500_000)return json(res,400,{error:'La photo doit être une image de moins de 2 Mo.'});group.image=body.image;}
       writeState(state);return json(res,200,group);
     } else if (pathname === '/api/vehicles') {
