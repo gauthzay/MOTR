@@ -7,10 +7,7 @@
   try { const saved=JSON.parse(localStorage.getItem('motr-discovery-radius'));if(saved){input.value=Math.max(1,Math.min(200,Number(saved.km)||20));unlimited.checked=saved.unlimited===true;} } catch(_){}
   const distance=(lat,lng)=>{const r=x=>x*Math.PI/180,a=Math.sin(r(lat-center[0])/2)**2+Math.cos(r(center[0]))*Math.cos(r(lat))*Math.sin(r(lng-center[1])/2)**2;return 12742*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));};
   const groups={ 'Porte du Hainaut Sportives':[50.42395,3.38656,'Hasnon'], 'JDM Hauts-de-France':[50.6292,3.0573,'Lille'], 'Virées du dimanche':[50.374,3.427,'secteur de Wallers'] };
-  const outings=document.createElement('section');outings.className='discovery-outings';outings.innerHTML='<h2>Sorties et événements près de toi</h2><p class="map-note">Exemples de démonstration autour de Hasnon.</p><div class="outing-results"></div>';
-  document.querySelector('#feed .feed').before(outings);
-  for(const outing of window.motrOutings||[]){const button=document.createElement('button');button.className='discovery-link';button.textContent=outing.name+' · '+outing.time+' →';Object.assign(button.dataset,{radiusItem:'outing',lat:String(outing.lat),lng:String(outing.lng)});button.onclick=()=>window.motrOpenOuting(outing,button);outings.querySelector('.outing-results').append(button);}
-  const zones=[document.querySelector('#feed .feed'),document.querySelector('#group-list'),outings.querySelector('.outing-results'),document.querySelector('#group-detail-dialog .group')];
+  const zones=[document.querySelector('#feed .feed'),document.querySelector('#group-list'),document.querySelector('#group-detail-dialog .group')];
   const messages=new Map();
   function apply(){
     output.textContent=unlimited.checked?'Sans limite':input.value+' km';input.disabled=unlimited.checked;
