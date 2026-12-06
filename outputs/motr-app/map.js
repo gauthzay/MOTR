@@ -64,11 +64,10 @@
     document.getElementById('profile-visibility').textContent = online ? `En ligne · visible ${durationLabel(duration)}` : 'Statut hors ligne · position non partagée';
     userMarker?.getElement()?.querySelector('.my-position')?.classList.toggle('is-online', online);
     status.textContent = online ? 'Tu apparais en ligne · ta position est visible pour la communauté.' : 'Statut hors ligne · ta position n’est pas publiée.';
-    publishPresence().catch(error=>{if(!online)return;online=false;onlineUntil=0;onlineButton.classList.remove('is-online');onlineButton.setAttribute('aria-pressed','false');onlineButton.textContent='● Apparaître en ligne';document.getElementById('profile-visibility').textContent='Statut hors ligne · position non partagée';userMarker?.getElement()?.querySelector('.my-position')?.classList.remove('is-online');status.textContent=error.message||'Impossible de partager ta position.';});
+    publishPresence().then(()=>refreshPresence()).catch(error=>{if(!online)return;online=false;onlineUntil=0;onlineButton.classList.remove('is-online');onlineButton.setAttribute('aria-pressed','false');onlineButton.textContent='● Apparaître en ligne';document.getElementById('profile-visibility').textContent='Statut hors ligne · position non partagée';userMarker?.getElement()?.querySelector('.my-position')?.classList.remove('is-online');status.textContent=error.message||'Impossible de partager ta position.';});
   }
   const beginPresence=duration=>{durationSelect.value=String(duration);if(userPoint)setOnline(true);else{pendingOnline=true;locate();}};
   setInterval(()=>{if(online&&onlineUntil&&Date.now()>=onlineUntil){online=false;onlineUntil=0;setOnline(false);status.textContent='Partage de position terminé · tu es hors ligne.';}},15000);
-  window.addEventListener('motr-preference-online',event=>setOnline(Boolean(event.detail)));
   function locate() {
     if (locating) return;
     if (!navigator.geolocation) { status.textContent='Position indisponible sur ce navigateur · carte centrée sur Hasnon.'; return; }
@@ -99,7 +98,7 @@
   presenceDialog?.querySelector('form')?.addEventListener('submit',event=>{event.preventDefault();if(event.submitter?.value==='cancel'){presenceDialog.close();return;}const duration=presenceDialog.querySelector('input[name="presence-duration"]:checked')?.value||'1800';presenceDialog.close();beginPresence(Number(duration));});
   presenceDialog?.querySelector('[value="cancel"]')?.addEventListener('click',()=>presenceDialog.close());
   document.querySelector('nav button[data-view="map"]').addEventListener('click',() => requestAnimationFrame(() => map.invalidateSize()));
-  refreshPresence();setInterval(refreshPresence,60000);
+  refreshPresence();setInterval(refreshPresence,15000);
   window.addEventListener('motr-authenticated',locate,{once:true});
   if (!document.body.classList.contains('motr-locked')) locate();
 })();

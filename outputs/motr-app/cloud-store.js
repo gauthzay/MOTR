@@ -27,5 +27,6 @@ if(process.env.DATABASE_URL){
 
 function ready(){return readyPromise;}
 function read(key,file,fallback){return stores.has(key)?stores.get(key):readFile(file,fallback);}
-function save(key,file,value){stores.set(key,value);if(pool){writeQueue=writeQueue.then(()=>pool.query('INSERT INTO motr_json_store(store_key,payload) VALUES($1,$2) ON CONFLICT(store_key) DO UPDATE SET payload=EXCLUDED.payload',[key,value])).catch(error=>console.error('MOTR database write failed:',error.message));}else writeFile(file,value);}
-module.exports={dataRoot,ready,read,save};
+async function readFresh(key,file,fallback){if(pool){try{await readyPromise;const result=await pool.query('SELECT payload FROM motr_json_store WHERE store_key=$1',[key]);if(result.rows[0]){stores.set(key,result.rows[0].payload);return result.rows[0].payload;}}catch(error){console.error('MOTR database refresh failed:',error.message);}}return read(key,file,fallback);}
+function save(key,file,value){stores.set(key,value);if(pool){writeQueue=writeQueue.then(()=>pool.query('INSERT INTO motr_json_store(store_key,payload) VALUES($1,$2) ON CONFLICT(store_key) DO UPDATE SET payload=EXCLUDED.payload',[key,value])).catch(error=>console.error('MOTR database write failed:',error.message));return writeQueue;}writeFile(file,value);return Promise.resolve();}
+module.exports={dataRoot,ready,read,readFresh,save};
