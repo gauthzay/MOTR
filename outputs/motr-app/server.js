@@ -12,6 +12,7 @@ const dataFile = path.join(dataFolder, 'motr-community.json');
 const port = Number(process.env.PORT || 4173);
 const tileCacheFolder = path.join(dataFolder, 'tiles');
 const tileCacheMaxAge = 7 * 24 * 60 * 60 * 1000;
+const feedbackAttempts = new Map();
 const contentTypes = { '.css':'text/css; charset=utf-8', '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.webp':'image/webp', '.ico':'image/x-icon' };
 
 function blankState() { return { posts: [], groups: [], vehicles: [], events: [], forumThreads: [] }; }
@@ -62,7 +63,23 @@ const api = async (req, res, pathname) => {
   if(req.method==='GET'&&groupDiscussion){const account=cardexApi.getAuthenticatedAccount(req);if(!account)return json(res,401,{error:'Connecte-toi pour lire cette discussion.'});const state=await cloudStore.readFresh('community',dataFile,blankState),group=state.groups.find(candidate=>candidate.id===groupDiscussion[1]);if(!group)return json(res,404,{error:'Groupe introuvable.'});if(!(group.memberIds||[]).includes(account.id)&&group.ownerId!==account.id)return json(res,403,{error:'Rejoins ce groupe pour lire sa discussion.'});return json(res,200,{messages:(Array.isArray(group.messages)?group.messages:[]).slice(-200)});}
   if (req.method !== 'POST') return json(res, 405, { error:'Méthode non autorisée' });
   try {
-    const body = await readJson(req); const state = await cloudStore.readFresh('community',dataFile,blankState); let item; const account = cardexApi.getAuthenticatedAccount(req);
+    const body = await readJson(req); const account = cardexApi.getAuthenticatedAccount(req);
+    if(pathname==='/api/feedback'){
+      if(!account)return json(res,401,{error:'Connecte-toi pour envoyer un retour.'});
+      const message=text(body.message,2500),category=text(body.category,40),allowedCategories=new Set(['Bug ou problème','Idée d’amélioration','Ergonomie / design','Autre retour']);
+      if(!message)return json(res,400,{error:'Écris ton retour avant de l’envoyer.'});
+      if(!allowedCategories.has(category))return json(res,400,{error:'Choisis un type de retour valide.'});
+      const apiKey=process.env.RESEND_API_KEY,from=process.env.MOTR_FEEDBACK_FROM,to=process.env.MOTR_FEEDBACK_TO;
+      if(!apiKey||!from||!to)return json(res,503,{error:'L’envoi des retours n’est pas encore configuré. Réessaie plus tard.'});
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from.replace(/^.*<([^>]+)>.*$/,'$1'))||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to))return json(res,503,{error:'La configuration du service mail est invalide.'});
+      const now=Date.now(),recent=(feedbackAttempts.get(account.id)||[]).filter(timestamp=>timestamp>now-60*60*1000);
+      if(recent.length>=3)return json(res,429,{error:'Tu as atteint la limite de retours. Réessaie dans une heure.'});
+      feedbackAttempts.set(account.id,[...recent,now]);
+      const sent=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({from,to:[to],subject:`[MOTR bêta] ${category}`,text:`Retour envoyé depuis MOTR\nPseudo : @${account.name}\nCatégorie : ${category}\n\n${message}`}),signal:AbortSignal.timeout(12000)});
+      if(!sent.ok){console.error(`Feedback email provider returned ${sent.status}`);return json(res,502,{error:'Le service mail n’a pas accepté le retour. Réessaie plus tard.'});}
+      return json(res,201,{ok:true});
+    }
+    const state = await cloudStore.readFresh('community',dataFile,blankState); let item;
     if (pathname === '/api/events') {
       if (!account) return json(res, 401, { error:'Connecte-toi pour créer une balade.' });
       const title=text(body.title,80), date=text(body.date,30), place=text(body.place,120), description=text(body.description,500), maxParticipants=Math.max(2,Math.min(200,Number(body.maxParticipants)||20));
