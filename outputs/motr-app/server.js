@@ -74,9 +74,17 @@ const api = async (req, res, pathname) => {
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from.replace(/^.*<([^>]+)>.*$/,'$1'))||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to))return json(res,503,{error:'La configuration du service mail est invalide.'});
       const now=Date.now(),recent=(feedbackAttempts.get(account.id)||[]).filter(timestamp=>timestamp>now-60*60*1000);
       if(recent.length>=3)return json(res,429,{error:'Tu as atteint la limite de retours. Réessaie dans une heure.'});
-      feedbackAttempts.set(account.id,[...recent,now]);
       const sent=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${apiKey}`,'Content-Type':'application/json'},body:JSON.stringify({from,to:[to],subject:`[MOTR bêta] ${category}`,text:`Retour envoyé depuis MOTR\nPseudo : @${account.name}\nCatégorie : ${category}\n\n${message}`}),signal:AbortSignal.timeout(12000)});
-      if(!sent.ok){console.error(`Feedback email provider returned ${sent.status}`);return json(res,502,{error:'Le service mail n’a pas accepté le retour. Réessaie plus tard.'});}
+      if(!sent.ok){
+        const providerError=await sent.json().catch(()=>({}));
+        const providerName=text(providerError.name||providerError.code,80);
+        const providerMessage=text(providerError.message,500).replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[adresse e-mail]').replace(/\bre_[A-Za-z0-9_-]+\b/g,'[clé masquée]');
+        console.error(`Feedback email provider returned ${sent.status}${providerName?` ${providerName}`:''}${providerMessage?`: ${providerMessage}`:''}`);
+        const sandboxRestriction=/testing emails to your own|resend\.dev|domain.*not verified|domain not verified/i.test(providerMessage);
+        if(sandboxRestriction)return json(res,502,{error:'Resend refuse cet envoi avec l’expéditeur de test. Vérifie que le destinataire est l’adresse du compte Resend, ou configure un domaine d’expédition vérifié.'});
+        return json(res,502,{error:'Le service mail n’a pas accepté le retour. Réessaie plus tard.'});
+      }
+      feedbackAttempts.set(account.id,[...recent,now]);
       return json(res,201,{ok:true});
     }
     const state = await cloudStore.readFresh('community',dataFile,blankState); let item;
