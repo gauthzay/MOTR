@@ -47,7 +47,7 @@ module.exports=async(req,res,pathname)=>{
       });
       json(res,200,{users});return true;
     }    if(pathname==='/api/cardex/logout'&&req.method==='POST'){sessions.delete(token);await saveSessions();json(res,200,{ok:true},'motr_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return true;}
-    if(req.method!=='POST'&&!(req.method==='GET'&&(pathname==='/api/cardex/garage'||pathname==='/api/cardex/friends'||pathname==='/api/cardex/following'||pathname==='/api/cardex/notifications'||pathname==='/api/cardex/presence/public'||pathname==='/api/cardex/messages'||/^\/api\/cardex\/messages\/[^/]+$/.test(pathname)||pathname.startsWith('/api/cardex/profile/')))){json(res,405,{error:'Méthode non autorisée.'});return true;}
+    if(req.method!=='POST'&&!(req.method==='GET'&&(pathname==='/api/cardex/garage'||pathname==='/api/cardex/friends'||pathname==='/api/cardex/following'||pathname==='/api/cardex/notifications'||pathname==='/api/cardex/presence/public'||pathname==='/api/cardex/messages'||pathname==='/api/cardex/users/search'||/^\/api\/cardex\/messages\/[^/]+$/.test(pathname)||pathname.startsWith('/api/cardex/profile/')))){json(res,405,{error:'Méthode non autorisée.'});return true;}
     if(pathname==='/api/cardex/register'||pathname==='/api/cardex/login'){
       const key=req.socket.remoteAddress, now=Date.now();const previous=(attempts.get(key)||[]).filter(t=>t>now-60000);
       if(previous.length>=12){json(res,429,{error:'Trop de tentatives. Réessaie dans une minute.'});return true;}attempts.set(key,[...previous,now]);
@@ -73,6 +73,12 @@ module.exports=async(req,res,pathname)=>{
     const input=await body(req);
     // Reload after awaiting the request body so concurrent users cannot overwrite each other.
     const latest=await readFresh(), owner=latest.users.find(u=>u.id===user.id);
+    if(pathname==='/api/cardex/users/search'&&req.method==='GET'){
+      const query=(new URL(req.url,'http://motr.local').searchParams.get('q')||'').trim().toLocaleLowerCase();
+      if(query.length<2){json(res,200,{users:[]});return true;}
+      const users=latest.users.filter(candidate=>candidate.id!==owner.id&&((candidate.name||'').toLocaleLowerCase().includes(query)||(Array.isArray(candidate.interests)&&candidate.interests.some(interest=>interest.toLocaleLowerCase().includes(query))))).slice(0,20).map(candidate=>({id:candidate.id,name:candidate.name,profilePhoto:typeof candidate.profilePhoto==='string'?candidate.profilePhoto:'',interests:Array.isArray(candidate.interests)?candidate.interests:[]}));
+      json(res,200,{users});return true;
+    }
     if(pathname==='/api/cardex/notifications'&&req.method==='GET'){json(res,200,{notifications:(Array.isArray(owner?.notifications)?owner.notifications:[]).slice(0,100)});return true;}
     if(pathname==='/api/cardex/notifications/read'){
       const id=clean(input.id,100),items=Array.isArray(owner.notifications)?owner.notifications:[];if(id==='all')items.forEach(item=>item.read=true);else{const item=items.find(entry=>entry.id===id);if(item)item.read=true;}owner.notifications=items;await save(latest);json(res,200,{notifications:items});return true;
